@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080a12">
+  <title>Kaleidoscope of Life — 生命の万華鏡</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", "Yu Gothic UI", sans-serif;
+      background: #080a12;
+      color: #f4f1ed;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 48%, #151529 0, #0b0d18 38%, #080a12 75%);
+    }
+
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 30%, rgb(5 6 12 / 48%) 100%);
+    }
+
+    .topbar {
+      position: fixed;
+      z-index: 1;
+      top: 0;
+      left: 0;
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      padding: 30px 4.5vw;
+      pointer-events: none;
+    }
+
+    .brand, .live { display: flex; align-items: center; }
+    .brand { gap: 13px; }
+    .brand-mark {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid rgb(233 194 154 / 40%);
+      border-radius: 50%;
+      color: #f0caa8;
+      font-size: 20px;
+    }
+    .brand-name {
+      font-family: Georgia, "Yu Mincho", serif;
+      font-size: 14px;
+      letter-spacing: .18em;
+    }
+    .live {
+      gap: 9px;
+      color: #b2b4c0;
+      font-size: 10px;
+      letter-spacing: .18em;
+    }
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #bdedc7;
+      box-shadow: 0 0 12px #8deaa5;
+      animation: breathe 2.8s ease-in-out infinite;
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: .55; transform: scale(.8); }
+      50% { opacity: 1; transform: scale(1.35); }
+    }
+
+    .intro {
+      position: fixed;
+      z-index: 1;
+      top: 18%;
+      left: 8vw;
+      pointer-events: none;
+    }
+    .intro::before {
+      position: absolute;
+      z-index: -1;
+      top: -55px;
+      bottom: -55px;
+      left: -70px;
+      width: min(75vw, 640px);
+      background: radial-gradient(ellipse at 30% 50%, rgb(8 10 18 / 72%), rgb(8 10 18 / 36%) 52%, transparent 74%);
+      content: "";
+    }
+    .eyebrow {
+      margin: 0 0 16px;
+      color: #d4aa87;
+      font-size: 10px;
+      letter-spacing: .3em;
+    }
+    h1 {
+      margin: 0;
+      font-family: Georgia, "Yu Mincho", serif;
+      font-size: clamp(34px, 5vw, 64px);
+      font-weight: 400;
+      letter-spacing: .08em;
+      line-height: 1.25;
+      text-shadow: 0 2px 24px rgb(8 10 18 / 60%);
+    }
+    .subtitle {
+      margin: 14px 0 0;
+      color: #a7a8b4;
+      font-family: Georgia, "Yu Mincho", serif;
+      font-size: 13px;
+      letter-spacing: .14em;
+      text-shadow: 0 2px 18px #080a12;
+    }
+    .evolution-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
+      margin-top: 23px;
+      color: #e5c6a9;
+      font-size: 10px;
+      letter-spacing: .1em;
+      text-shadow: 0 2px 16px #080a12;
+    }
+    .evolution-status .separator { color: #747787; }
+    .evolution-note {
+      max-width: 380px;
+      margin: 8px 0 0;
+      color: #a7a8b4;
+      font-size: 11px;
+      letter-spacing: .04em;
+      line-height: 1.7;
+      text-shadow: 0 2px 16px #080a12;
+    }
+
+    .controls {
+      position: fixed;
+      z-index: 2;
+      right: 4.5vw;
+      bottom: 42px;
+      display: flex;
+      align-items: end;
+      gap: 26px;
+      padding: 18px 20px;
+      border: 1px solid rgb(212 170 135 / 20%);
+      border-radius: 12px;
+      background: rgb(12 14 24 / 74%);
+      box-shadow: 0 14px 55px rgb(0 0 0 / 22%);
+      backdrop-filter: blur(16px);
+    }
+    .field { display: grid; gap: 8px; }
+    label, .control-label {
+      color: #9698a7;
+      font-size: 10px;
+      letter-spacing: .13em;
+    }
+    .seed-row { display: flex; gap: 7px; }
+    input, select, button {
+      height: 38px;
+      border: 1px solid rgb(208 195 187 / 18%);
+      border-radius: 6px;
+      background: #141724;
+      color: #f4f1ed;
+      font: inherit;
+    }
+    select {
+      min-width: 118px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+    input[type="number"] {
+      width: 112px;
+      padding: 0 10px;
+      font-size: 13px;
+    }
+    button {
+      display: inline-grid;
+      min-width: 38px;
+      place-items: center;
+      padding: 0 11px;
+      cursor: pointer;
+      transition: background .2s, border-color .2s, transform .2s;
+    }
+    button:hover {
+      transform: translateY(-1px);
+      border-color: rgb(212 170 135 / 65%);
+      background: #202437;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid #e0b995;
+      outline-offset: 2px;
+    }
+    .random-button { color: #e4c1a2; font-size: 17px; }
+    .optics-value {
+      display: flex;
+      height: 38px;
+      align-items: center;
+      color: #e7d2c0;
+      font-size: 12px;
+      letter-spacing: .04em;
+    }
+    .speed-row { display: flex; height: 38px; align-items: center; gap: 10px; }
+    input[type="range"] {
+      width: 92px;
+      height: 4px;
+      accent-color: #d5ad8e;
+      cursor: pointer;
+    }
+    output {
+      min-width: 30px;
+      color: #e7d2c0;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .round-button { width: 38px; padding: 0; font-size: 15px; }
+    @media (max-width: 700px) {
+      body { overflow: auto; }
+      .topbar { padding: 20px 22px; }
+      .brand-mark { width: 32px; height: 32px; }
+      .intro { top: 17%; left: 8vw; }
+      .controls {
+        right: 16px;
+        bottom: 20px;
+        left: 16px;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 15px 12px;
+        padding: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="kaleidoscope" aria-label="自動回転する万華鏡のアニメーション"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">✳</span>
+      <span class="brand-name">KALEIDOSCOPE OF LIFE</span>
+    </div>
+    <div class="live"><span class="live-dot"></span>LIVING POPULATION</div>
+  </header>
+
+  <main class="intro">
+    <p class="eyebrow">CHANCE &amp; NECESSITY / 進化の抽象モデル</p>
+    <h1>生命の万華鏡</h1>
+    <p class="subtitle">偶然の変異と、環境の選択が次世代をつくる。</p>
+    <div class="evolution-status" aria-live="polite">
+      <span id="generation">世代 0000</span>
+      <span class="separator">·</span>
+      <span id="population-size">38 個体</span>
+      <span class="separator">·</span>
+      <span>平均適合 <span id="fitness">--%</span></span>
+    </div>
+    <p class="evolution-note">個体は脈動し、世代交代では新しい細胞状の姿へ育ちます。</p>
+  </main>
+
+  <section class="controls" aria-label="万華鏡の設定">
+    <div class="field">
+      <label for="seed">SEED / 模様</label>
+      <div class="seed-row">
+        <input id="seed" type="number" min="1" max="999999" value="2026" aria-label="模様のseed">
+        <button id="random-seed" class="random-button" type="button" aria-label="seedをランダムに変更" title="ランダムなseed">⟳</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="control-label">OPTICS / 鏡の構成</span>
+      <div class="optics-value">3面鏡 ・ 6回対称</div>
+    </div>
+    <div class="field">
+      <label for="environment">ENVIRONMENT / 選択圧</label>
+      <select id="environment">
+        <option value="0.28">中心域</option>
+        <option value="0.54" selected>中間域</option>
+        <option value="0.80">外縁域</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="speed">ROTATION / 回転速度</label>
+      <div class="speed-row">
+        <input id="speed" type="range" min="0.2" max="2" value="0.8" step="0.1">
+        <output id="speed-value" for="speed">0.8×</output>
+      </div>
+    </div>
+    <button id="fullscreen" class="round-button" type="button" aria-label="全画面表示" title="全画面表示">⛶</button>
+  </section>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("kaleidoscope");
+      const ctx = canvas.getContext("2d");
+      const seedInput = document.getElementById("seed");
+      const speedInput = document.getElementById("speed");
+      const speedValue = document.getElementById("speed-value");
+      const environmentInput = document.getElementById("environment");
+      const generationOutput = document.getElementById("generation");
+      const fitnessOutput = document.getElementById("fitness");
+      const shapes = [];
+      const populationSize = 38;
+      const generationDuration = 3500;
+      let width = 0;
+      let height = 0;
+      let radius = 0;
+      let seed = 2026;
+      const segments = 6;
+      let speed = 0.8;
+      let environmentTarget = Number(environmentInput.value);
+      let randomSource;
+      let generation = 0;
+      let nextGenerationAt = 0;
+      let rotation = 0;
+      let previousTime = 0;
+
+      function randomGenerator(value) {
+        let state = value >>> 0;
+        return () => {
+          state = (state + 0x6D2B79F5) | 0;
+          let result = Math.imul(state ^ (state >>> 15), 1 | state);
+          result ^= result + Math.imul(result ^ (result >>> 7), 61 | result);
+          return ((result ^ (result >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function buildPopulation() {
+        randomSource = randomGenerator(seed);
+        generation = 0;
+        nextGenerationAt = 0;
+        shapes.length = 0;
+        for (let i = 0; i < populationSize; i += 1) {
+          const angle = (0.035 + randomSource() * 0.93) * Math.PI * 2 / segments;
+          const distance = 0.12 + randomSource() * 0.8;
+          const hue = (randomSource() * 360 + seed % 360) % 360;
+          shapes.push({
+            angle,
+            distance,
+            length: 0.035 + randomSource() * 0.12,
+            width: 0.009 + randomSource() * 0.026,
+            hue,
+            lightness: 55 + randomSource() * 19,
+            type: randomSource() > 0.5 ? "elongated" : "round",
+            phase: randomSource() * Math.PI * 2,
+            bornAt: performance.now()
+          });
+        }
+        updateEvolutionReadout();
+      }
+
+      function relativeFitness(shape) {
+        const deviation = (shape.distance - environmentTarget) / 0.18;
+        return 0.08 + Math.exp(-0.5 * deviation * deviation);
+      }
+
+      function selectParent(totalFitness) {
+        let ticket = randomSource() * totalFitness;
+        for (const shape of shapes) {
+          ticket -= relativeFitness(shape);
+          if (ticket <= 0) return shape;
+        }
+        return shapes[shapes.length - 1];
+      }
+
+      function inheritTrait(first, second, trait) {
+        return randomSource() < 0.5 ? first[trait] : second[trait];
+      }
+
+      function mutate(value, chance, amount, minimum, maximum) {
+        if (randomSource() < chance) {
+          value += (randomSource() * 2 - 1) * amount;
+        }
+        return Math.min(maximum, Math.max(minimum, value));
+      }
+
+      function reproduce(time) {
+        const totalFitness = shapes.reduce((sum, shape) => sum + relativeFitness(shape), 0);
+        const first = selectParent(totalFitness);
+        const second = selectParent(totalFitness);
+        const angleLimit = Math.PI * 2 / segments;
+        const hue = inheritTrait(first, second, "hue");
+        return {
+          angle: mutate(inheritTrait(first, second, "angle"), 0.12, angleLimit * 0.14, angleLimit * 0.02, angleLimit * 0.98),
+          distance: mutate(inheritTrait(first, second, "distance"), 0.12, 0.15, 0.08, 0.92),
+          length: mutate(inheritTrait(first, second, "length"), 0.08, 0.025, 0.035, 0.155),
+          width: mutate(inheritTrait(first, second, "width"), 0.08, 0.006, 0.009, 0.035),
+          hue: (hue + (randomSource() < 0.08 ? (randomSource() * 2 - 1) * 45 : 0) + 360) % 360,
+          lightness: mutate(inheritTrait(first, second, "lightness"), 0.08, 8, 55, 74),
+          type: randomSource() < 0.025
+            ? (inheritTrait(first, second, "type") === "round" ? "elongated" : "round")
+            : inheritTrait(first, second, "type"),
+          phase: (inheritTrait(first, second, "phase") + (randomSource() * 2 - 1) * 0.7 + Math.PI * 2) % (Math.PI * 2),
+          bornAt: time
+        };
+      }
+
+      function updateEvolutionReadout() {
+        const averageFitness = shapes.length
+          ? shapes.reduce((sum, shape) => sum + relativeFitness(shape), 0) / shapes.length
+          : 0;
+        generationOutput.textContent = `世代 ${String(generation).padStart(4, "0")}`;
+        fitnessOutput.textContent = `${Math.round(averageFitness / 1.08 * 100)}%`;
+      }
+
+      function advanceGeneration(time) {
+        const offspring = Array.from({ length: populationSize }, () => reproduce(time));
+        shapes.splice(0, shapes.length, ...offspring);
+        generation += 1;
+        updateEvolutionReadout();
+      }
+
+      function resize() {
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        radius = Math.hypot(width, height) * 0.52;
+        canvas.width = Math.round(width * pixelRatio);
+        canvas.height = Math.round(height * pixelRatio);
+        ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      }
+
+      function drawCell(shape, time) {
+        const pulse = 1 + Math.sin(time * 0.002 + shape.phase) * 0.055;
+        const growth = 0.55 + 0.45 * Math.min(1, Math.max(0, (time - shape.bornAt) / 900));
+        const drift = Math.sin(time * 0.00028 + shape.phase) * 0.009;
+        const angle = shape.angle + drift;
+        const x = Math.cos(angle) * radius * shape.distance;
+        const y = Math.sin(angle) * radius * shape.distance;
+        const scale = pulse * growth;
+        const length = radius * shape.length * (shape.type === "elongated" ? 1.3 : 0.95) * scale;
+        const halfWidth = radius * shape.width * (shape.type === "elongated" ? 1.05 : 1.55) * scale;
+        const shimmer = Math.sin(time * 0.0012 + shape.phase) * 5;
+        const color = `hsl(${shape.hue} 69% ${shape.lightness + shimmer}%)`;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle + Math.PI / 2);
+        ctx.globalAlpha = 0.86;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = radius * 0.025;
+        ctx.beginPath();
+        const membranePoints = 28;
+        for (let index = 0; index < membranePoints; index += 1) {
+          const membraneAngle = index / membranePoints * Math.PI * 2;
+          const ripple = 1
+            + Math.sin(membraneAngle * 3 + shape.phase) * 0.055
+            + Math.sin(membraneAngle * 5 - shape.phase) * 0.025
+            + Math.sin(time * 0.0015 + shape.phase + membraneAngle * 2) * 0.018;
+          const pointX = Math.cos(membraneAngle) * halfWidth * ripple;
+          const pointY = Math.sin(membraneAngle) * length * 0.43 * ripple;
+          if (index === 0) ctx.moveTo(pointX, pointY);
+          else ctx.lineTo(pointX, pointY);
+        }
+        ctx.closePath();
+        const gradient = ctx.createRadialGradient(-halfWidth * 0.28, -length * 0.12, 0, 0, 0, length * 0.65);
+        gradient.addColorStop(0, `hsla(${shape.hue + 18} 76% 80% / 0.94)`);
+        gradient.addColorStop(0.5, color);
+        gradient.addColorStop(1, `hsla(${shape.hue - 24} 68% 28% / 0.86)`);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, radius * 0.0022);
+        ctx.strokeStyle = `hsla(${shape.hue + 24} 88% 87% / 0.68)`;
+        ctx.stroke();
+
+        ctx.shadowBlur = radius * 0.012;
+        ctx.beginPath();
+        ctx.ellipse(-halfWidth * 0.08, -length * 0.06, halfWidth * 0.3, length * 0.17, 0.18, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${shape.hue + 42} 80% 82% / 0.88)`;
+        ctx.fill();
+        ctx.lineWidth = Math.max(0.7, radius * 0.0012);
+        ctx.strokeStyle = `hsla(${shape.hue + 55} 92% 95% / 0.52)`;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(-halfWidth * 0.1, -length * 0.07, halfWidth * 0.11, length * 0.065, 0.18, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${shape.hue + 8} 77% 43% / 0.82)`;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawSourceScene(time) {
+        const hue = (seed * 7) % 360;
+        const edgeX = Math.cos(Math.PI / segments) * radius;
+        const edgeY = Math.sin(Math.PI / segments) * radius;
+        const field = ctx.createRadialGradient(0, 0, radius * 0.015, edgeX * 0.45, edgeY * 0.45, radius);
+        field.addColorStop(0, `hsl(${hue + 24} 78% 48%)`);
+        field.addColorStop(0.28, `hsl(${hue + 88} 76% 39%)`);
+        field.addColorStop(0.62, `hsl(${hue + 172} 73% 33%)`);
+        field.addColorStop(1, `hsl(${hue + 250} 70% 29%)`);
+        ctx.fillStyle = field;
+        ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+
+        for (let band = 0; band < 5; band += 1) {
+          const distance = radius * (0.17 + band * 0.16);
+          const drift = Math.sin(time * 0.00018 + band) * 0.025;
+          ctx.beginPath();
+          ctx.arc(0, 0, distance, drift, Math.PI / segments * 2 + drift);
+          ctx.lineWidth = radius * 0.1;
+          ctx.strokeStyle = `hsla(${hue + 42 + band * 29} 92% 69% / 0.2)`;
+          ctx.shadowColor = ctx.strokeStyle;
+          ctx.shadowBlur = radius * 0.035;
+          ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+      }
+
+      function drawDnaCore(time) {
+        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
+        const helixHeight = coreRadius * 1.25;
+        const helixWidth = coreRadius * 0.34;
+        const phaseOffset = time * 0.0018;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, coreRadius, 0, Math.PI * 2);
+        const core = ctx.createRadialGradient(-coreRadius * 0.25, -coreRadius * 0.3, 0, 0, 0, coreRadius);
+        core.addColorStop(0, "rgba(28, 61, 83, 0.98)");
+        core.addColorStop(0.72, "rgba(11, 25, 40, 0.98)");
+        core.addColorStop(1, "rgba(8, 14, 27, 0.99)");
+        ctx.fillStyle = core;
+        ctx.shadowColor = "rgba(98, 230, 226, 0.8)";
+        ctx.shadowBlur = coreRadius * 0.28;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.clip();
+
+        for (let ring = 1; ring <= 3; ring += 1) {
+          ctx.beginPath();
+          ctx.arc(0, 0, coreRadius * ring / 4, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(116, 204, 220, ${0.07 - ring * 0.012})`;
+          ctx.lineWidth = Math.max(0.7, coreRadius * 0.006);
+          ctx.stroke();
+        }
+
+        const rungCount = 13;
+        for (let index = 0; index < rungCount; index += 1) {
+          const progress = index / (rungCount - 1);
+          const y = (progress - 0.5) * helixHeight;
+          const angle = progress * Math.PI * 5 + phaseOffset;
+          const leftX = Math.sin(angle) * helixWidth;
+          const rightX = -leftX;
+          const depth = (Math.cos(angle) + 1) / 2;
+          ctx.globalAlpha = 0.3 + depth * 0.7;
+          ctx.beginPath();
+          ctx.moveTo(leftX, y);
+          ctx.lineTo(rightX, y);
+          ctx.strokeStyle = `hsl(${185 + index * 13} 85% 76%)`;
+          ctx.lineWidth = Math.max(1, coreRadius * (0.018 + depth * 0.012));
+          ctx.shadowColor = ctx.strokeStyle;
+          ctx.shadowBlur = coreRadius * 0.06;
+          ctx.stroke();
+        }
+
+        for (const strand of [-1, 1]) {
+          ctx.beginPath();
+          for (let index = 0; index <= 72; index += 1) {
+            const progress = index / 72;
+            const y = (progress - 0.5) * helixHeight;
+            const angle = progress * Math.PI * 5 + phaseOffset;
+            const x = strand * Math.sin(angle) * helixWidth;
+            if (index === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.globalAlpha = 0.96;
+          ctx.strokeStyle = strand < 0 ? "#75f1df" : "#ff9cbf";
+          ctx.lineWidth = Math.max(2, coreRadius * 0.043);
+          ctx.shadowColor = ctx.strokeStyle;
+          ctx.shadowBlur = coreRadius * 0.12;
+          ctx.stroke();
+        }
+
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = "#d7f5ff";
+        ctx.font = `${Math.max(7, coreRadius * 0.105)}px "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("DNA", 0, coreRadius * 0.79);
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, coreRadius * 0.98, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(190, 245, 239, 0.78)";
+        ctx.lineWidth = Math.max(1, coreRadius * 0.018);
+        ctx.shadowColor = "rgba(94, 232, 224, 0.9)";
+        ctx.shadowBlur = coreRadius * 0.14;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+
+      function drawFrame(time) {
+        if (nextGenerationAt === 0) {
+          nextGenerationAt = time + generationDuration;
+        } else if (time >= nextGenerationAt) {
+          advanceGeneration(time);
+          nextGenerationAt = time + generationDuration;
+        }
+
+        ctx.clearRect(0, 0, width, height);
+        const centerX = width / 2;
+        const centerY = height / 2;
+        const slice = Math.PI * 2 / segments;
+
+        ctx.save();
+        ctx.translate(centerX, centerY);
+        ctx.rotate(rotation);
+        ctx.scale(1 + Math.sin(time * 0.00045) * 0.012, 1 + Math.sin(time * 0.00045) * 0.012);
+
+        for (let index = 0; index < segments; index += 1) {
+          ctx.save();
+          ctx.rotate(index * slice);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, radius, 0, slice);
+          ctx.closePath();
+          ctx.clip();
+
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(slice) * radius * 0.94, Math.sin(slice) * radius * 0.94);
+          ctx.strokeStyle = `hsla(${(seed * 7 + 25) % 360} 85% 86% / 0.5)`;
+          ctx.lineWidth = Math.max(0.8, radius * 0.0015);
+          ctx.stroke();
+
+          if (index % 2 === 1) {
+            ctx.rotate(slice);
+            ctx.scale(1, -1);
+          }
+          drawSourceScene(time);
+          for (const shape of shapes) drawCell(shape, time);
+          ctx.restore();
+        }
+
+        drawDnaCore(time);
+        ctx.restore();
+
+        if (previousTime) rotation += (time - previousTime) * 0.000035 * speed;
+        previousTime = time;
+        requestAnimationFrame(drawFrame);
+      }
+
+      function applySeed(value) {
+        const parsed = Number.parseInt(value, 10);
+        if (!Number.isFinite(parsed) || parsed < 1 || parsed > 999999) {
+          seedInput.setCustomValidity("1〜999999の数字を入力してください。");
+          seedInput.reportValidity();
+          seedInput.setCustomValidity("");
+          seedInput.value = String(seed);
+          return;
+        }
+        seed = parsed;
+        seedInput.value = String(seed);
+        buildPopulation();
+      }
+
+      seedInput.addEventListener("change", () => applySeed(seedInput.value));
+      document.getElementById("random-seed").addEventListener("click", () => {
+        let nextSeed = Math.floor(Math.random() * 999999) + 1;
+        if (nextSeed === seed) nextSeed = nextSeed === 999999 ? 1 : nextSeed + 1;
+        applySeed(nextSeed);
+      });
+      environmentInput.addEventListener("change", () => {
+        environmentTarget = Number(environmentInput.value);
+        updateEvolutionReadout();
+      });
+      speedInput.addEventListener("input", () => {
+        speed = Number(speedInput.value);
+        speedValue.value = `${speed.toFixed(1)}×`;
+        speedValue.textContent = speedValue.value;
+      });
+      document.getElementById("fullscreen").addEventListener("click", async () => {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      });
+      window.addEventListener("resize", resize);
+
+      resize();
+      buildPopulation();
+      requestAnimationFrame(drawFrame);
+    })();
+  </script>
+</body>
+</html>
