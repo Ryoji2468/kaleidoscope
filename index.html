@@ -867,14 +867,16 @@
         const y = mode === "development" ? radius * positionY : Math.sin(angle + drift) * radius * shape.distance;
         const scale = pulse * growth;
         const stageScale = shape.cellStage === 2 ? 1 : shape.cellStage === 1 ? 0.84 : 0.7;
+        const radialDistance = Math.min(1, Math.hypot(x, y) / radius);
+        const perspectiveScale = 1 - radialDistance * 0.18;
         const targetLength = shape.length * (shape.type === "elongated" ? 1.3 : 0.95);
         const targetWidth = shape.width * (shape.type === "elongated" ? 1.05 : 1.55);
         const length = radius * (mode === "development" && transitionFrom
           ? interpolate(transitionFrom.length, targetLength)
-          : targetLength) * scale * stageScale;
+          : targetLength) * scale * stageScale * perspectiveScale;
         const halfWidth = radius * (mode === "development" && transitionFrom
           ? interpolate(transitionFrom.width, targetWidth)
-          : targetWidth) * scale * stageScale;
+          : targetWidth) * scale * stageScale * perspectiveScale;
         const hue = mode === "development" && transitionFrom
           ? transitionFrom.hue + ((((shape.hue - transitionFrom.hue + 540) % 360) - 180) * easedProgress)
           : shape.hue;
@@ -886,7 +888,7 @@
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(angle + Math.PI / 2);
-        ctx.globalAlpha = 0.86;
+        ctx.globalAlpha = 0.86 + (1 - radialDistance) * 0.08;
         ctx.shadowColor = color;
         ctx.shadowBlur = radius * 0.025;
         ctx.beginPath();
@@ -1206,6 +1208,48 @@
         drawCoreOutline(coreRadius);
       }
 
+      function drawMirrorFrame() {
+        ctx.save();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.985, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(12, radius * 0.026);
+        ctx.strokeStyle = "rgba(1, 3, 8, 0.72)";
+        ctx.shadowColor = "rgba(0, 0, 0, 0.95)";
+        ctx.shadowBlur = Math.max(18, radius * 0.045);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.952, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.2, radius * 0.004);
+        ctx.strokeStyle = "rgba(175, 198, 201, 0.14)";
+        ctx.stroke();
+
+        const innerShade = ctx.createRadialGradient(0, 0, radius * 0.52, 0, 0, radius);
+        innerShade.addColorStop(0, "rgba(2, 4, 10, 0)");
+        innerShade.addColorStop(0.74, "rgba(2, 4, 10, 0.06)");
+        innerShade.addColorStop(1, "rgba(1, 2, 6, 0.58)");
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.99, 0, Math.PI * 2);
+        ctx.fillStyle = innerShade;
+        ctx.fill();
+
+        for (let index = 0; index < 3; index += 1) {
+          const angle = -Math.PI / 2 + index * Math.PI * 2 / 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(angle) * radius * 0.96, Math.sin(angle) * radius * 0.96);
+          ctx.lineWidth = Math.max(2.5, radius * 0.006);
+          ctx.strokeStyle = "rgba(1, 3, 8, 0.88)";
+          ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+          ctx.shadowBlur = Math.max(3, radius * 0.012);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
       function drawFrame(time) {
         if (previousTime) rotation += (time - previousTime) * 0.000175 * speed;
         previousTime = time;
@@ -1242,22 +1286,23 @@
           ctx.closePath();
           ctx.clip();
 
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(Math.cos(slice) * radius * 0.94, Math.sin(slice) * radius * 0.94);
-          ctx.strokeStyle = `hsla(${(currentPatternSeed() * 7 + 25) % 360} 85% 86% / 0.5)`;
-          ctx.lineWidth = Math.max(0.8, radius * 0.0015);
-          ctx.stroke();
-
           if (index % 2 === 1) {
             ctx.rotate(slice);
             ctx.scale(1, -1);
           }
           drawSourceScene(time);
           for (const shape of shapes) drawCell(shape, time);
+
+          const depthShade = ctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
+          depthShade.addColorStop(0, "rgba(2, 4, 10, 0)");
+          depthShade.addColorStop(0.62, "rgba(2, 4, 10, 0.035)");
+          depthShade.addColorStop(1, "rgba(2, 4, 10, 0.16)");
+          ctx.fillStyle = depthShade;
+          ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
           ctx.restore();
         }
 
+        drawMirrorFrame();
         if (mode === "evolution") drawDnaCore(time);
         else drawZygoteCore(time);
         ctx.restore();
