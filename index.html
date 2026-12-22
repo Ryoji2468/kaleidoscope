@@ -129,6 +129,31 @@
       letter-spacing: .14em;
       text-shadow: 0 2px 18px #080a12;
     }
+    .mode-switch {
+      display: inline-flex;
+      gap: 3px;
+      margin-top: 15px;
+      padding: 3px;
+      border: 1px solid rgb(212 170 135 / 24%);
+      border-radius: 8px;
+      background: rgb(12 14 24 / 72%);
+      pointer-events: auto;
+    }
+    .mode-switch button {
+      height: 30px;
+      min-width: 76px;
+      padding: 0 12px;
+      border-color: transparent;
+      background: transparent;
+      color: #a7a8b4;
+      font-size: 11px;
+      letter-spacing: .08em;
+    }
+    .mode-switch button[aria-pressed="true"] {
+      border-color: rgb(212 170 135 / 35%);
+      background: rgb(212 170 135 / 17%);
+      color: #f0caa8;
+    }
     .evolution-status {
       display: flex;
       flex-wrap: wrap;
@@ -261,19 +286,23 @@
   </header>
 
   <main class="intro">
-    <p class="eyebrow">MICROSCOPIC LIFE / 単細胞生物の進化</p>
+    <p id="mode-label" class="eyebrow">MICROSCOPIC LIFE / 単細胞生物の進化</p>
     <h1>生命の万華鏡</h1>
     <p class="subtitle">細胞の構造と、世代を重ねる変化をのぞく。</p>
+    <div class="mode-switch" role="group" aria-label="観察モード">
+      <button id="evolution-mode" type="button" aria-pressed="true">進化</button>
+      <button id="development-mode" type="button" aria-pressed="false">発生</button>
+    </div>
     <div class="evolution-status" aria-live="polite">
       <span id="generation">世代 0000</span>
       <span class="separator">·</span>
       <span id="population-size">38 個体</span>
-      <span class="separator">·</span>
-      <span>平均適合 <span id="fitness">--%</span></span>
-      <span class="separator">·</span>
+      <span id="fitness-separator" class="separator">·</span>
+      <span id="fitness-status">平均適合 <span id="fitness">--%</span></span>
+      <span id="cell-stage-separator" class="separator">·</span>
       <span id="cell-stages">原核 38 · 内共生 0 · 真核 0</span>
     </div>
-    <p class="evolution-note">原核細胞から始まり、細胞内共生を経て真核細胞へ移るモデルです。</p>
+    <p id="mode-description" class="evolution-note">原核細胞から始まり、細胞内共生を経て真核細胞へ移るモデルです。</p>
   </main>
 
   <section class="controls" aria-label="万華鏡の設定">
@@ -315,11 +344,46 @@
       const speedValue = document.getElementById("speed-value");
       const environmentInput = document.getElementById("environment");
       const generationOutput = document.getElementById("generation");
+      const populationSizeOutput = document.getElementById("population-size");
+      const fitnessSeparator = document.getElementById("fitness-separator");
+      const fitnessStatus = document.getElementById("fitness-status");
       const fitnessOutput = document.getElementById("fitness");
+      const cellStageSeparator = document.getElementById("cell-stage-separator");
       const cellStagesOutput = document.getElementById("cell-stages");
+      const modeLabel = document.getElementById("mode-label");
+      const modeDescription = document.getElementById("mode-description");
+      const evolutionModeButton = document.getElementById("evolution-mode");
+      const developmentModeButton = document.getElementById("development-mode");
       const shapes = [];
       const populationSize = 38;
       const generationDuration = 3500;
+      const developmentDuration = 2200;
+      const developmentTargets = [1, 2, 4, 8, 16, 32, populationSize];
+      const developmentStageNames = ["受精卵", "2細胞期", "4細胞期", "8細胞期", "胚葉形成", "細胞分化", "組織形成"];
+      const cleavagePlacements = [
+        [[0, 0]],
+        [[-0.05, 0], [0.05, 0]],
+        [[-0.038, -0.038], [0.038, -0.038], [-0.038, 0.038], [0.038, 0.038]],
+        [[-0.042, -0.024], [-0.014, -0.024], [0.014, -0.024], [0.042, -0.024],
+          [-0.042, 0.024], [-0.014, 0.024], [0.014, 0.024], [0.042, 0.024]]
+      ];
+      const cleavageSizes = [
+        { length: 0.16, width: 0.052 },
+        { length: 0.095, width: 0.031 },
+        { length: 0.07, width: 0.024 },
+        { length: 0.055, width: 0.018 }
+      ];
+      const developmentProfiles = {
+        zygote: { hue: 190, type: "round", length: 0.16, width: 0.052 },
+        blastomere: { hue: 184, type: "round", length: 0.1, width: 0.035 },
+        stem: { hue: 198, type: "round", length: 0.075, width: 0.03 },
+        ectoderm: { hue: 270, type: "round", length: 0.065, width: 0.026 },
+        mesoderm: { hue: 42, type: "elongated", length: 0.075, width: 0.019 },
+        endoderm: { hue: 137, type: "round", length: 0.06, width: 0.03 },
+        neuron: { hue: 218, type: "elongated", length: 0.11, width: 0.014 },
+        muscle: { hue: 8, type: "elongated", length: 0.12, width: 0.018 },
+        epithelial: { hue: 145, type: "round", length: 0.06, width: 0.032 }
+      };
       let width = 0;
       let height = 0;
       let radius = 0;
@@ -329,7 +393,9 @@
       let speed = 0.8;
       let environmentTarget = Number(environmentInput.value);
       let randomSource;
+      let mode = "evolution";
       let generation = 0;
+      let developmentStage = 0;
       let nextGenerationAt = 0;
       let rotation = 0;
       let rotationTurn = 0;
@@ -373,6 +439,116 @@
           });
         }
         updateEvolutionReadout();
+      }
+
+      function developmentCellType(index) {
+        if (developmentStage === 0) return "zygote";
+        if (developmentStage <= 3) return "blastomere";
+        if (developmentStage === 4) return ["ectoderm", "mesoderm", "endoderm"][index % 3];
+        return ["neuron", "muscle", "epithelial"][index % 3];
+      }
+
+      function updateDevelopmentalLayout() {
+        const slice = Math.PI * 2 / segments;
+        const seedOffset = (currentPatternSeed() % 360) * Math.PI / 180;
+        const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+        const embryoCenterX = Math.cos(slice / 2) * 0.45;
+        const embryoCenterY = Math.sin(slice / 2) * 0.45;
+        for (let index = 0; index < shapes.length; index += 1) {
+          const shape = shapes[index];
+          const cellType = developmentCellType(index);
+          const profile = developmentProfiles[cellType];
+          const cleavageSize = developmentStage <= 3 ? cleavageSizes[developmentStage] : null;
+          shape.cellType = cellType;
+          shape.cellStage = 2;
+          shape.hue = (profile.hue + currentPatternSeed() % 31 - 15 + 360) % 360;
+          shape.lightness = 65 + index % 3 * 3;
+          shape.type = profile.type;
+          shape.length = cleavageSize ? cleavageSize.length : profile.length;
+          shape.width = cleavageSize ? cleavageSize.width : profile.width;
+          if (developmentStage <= 3) {
+            const [offsetX, offsetY] = cleavagePlacements[developmentStage][index];
+            shape.positionX = embryoCenterX + offsetX;
+            shape.positionY = embryoCenterY + offsetY;
+            shape.angle = slice / 2;
+            shape.distance = 0;
+          } else {
+            const layerDistance = {
+              ectoderm: 0.15,
+              neuron: 0.16,
+              mesoderm: 0.1,
+              muscle: 0.1,
+              endoderm: 0.045,
+              epithelial: 0.045
+            }[cellType];
+            const typeIndex = Math.floor(index / 3);
+            const angle = (typeIndex * goldenAngle + seedOffset) % (Math.PI * 2);
+            shape.positionX = embryoCenterX + Math.cos(angle) * layerDistance;
+            shape.positionY = embryoCenterY + Math.sin(angle) * layerDistance;
+            shape.angle = (angle + slice / 2) % slice;
+            shape.distance = layerDistance;
+          }
+        }
+      }
+
+      function buildDevelopment() {
+        randomSource = randomGenerator(currentPatternSeed());
+        developmentStage = 0;
+        generation = 0;
+        nextGenerationAt = 0;
+        shapes.length = 0;
+        shapes.push({
+          angle: Math.PI / segments,
+          distance: 0,
+          length: developmentProfiles.zygote.length,
+          width: developmentProfiles.zygote.width,
+          hue: developmentProfiles.zygote.hue,
+          lightness: 70,
+          type: "round",
+          cellStage: 2,
+          cellType: "zygote",
+          phase: randomSource() * Math.PI * 2,
+          bornAt: performance.now()
+        });
+        updateDevelopmentalLayout();
+        updateEvolutionReadout();
+      }
+
+      function advanceDevelopment(time) {
+        if (developmentStage >= developmentTargets.length - 1) return;
+        developmentStage += 1;
+        const parents = shapes.slice();
+        const targetPopulation = developmentTargets[developmentStage];
+        while (shapes.length < targetPopulation) {
+          const parent = parents[Math.floor(randomSource() * parents.length)];
+          shapes.push({
+            ...parent,
+            phase: (parent.phase + randomSource() * Math.PI * 2) % (Math.PI * 2),
+            bornAt: time
+          });
+        }
+        updateDevelopmentalLayout();
+        updateEvolutionReadout();
+      }
+
+      function setMode(nextMode) {
+        if (mode === nextMode) return;
+        mode = nextMode;
+        const isDevelopment = mode === "development";
+        evolutionModeButton.setAttribute("aria-pressed", String(!isDevelopment));
+        developmentModeButton.setAttribute("aria-pressed", String(isDevelopment));
+        environmentInput.disabled = isDevelopment;
+        fitnessStatus.hidden = isDevelopment;
+        fitnessSeparator.hidden = isDevelopment;
+        cellStageSeparator.hidden = isDevelopment;
+        modeLabel.textContent = isDevelopment
+          ? "EMBRYONIC DEVELOPMENT / 発生と細胞分化"
+          : "MICROSCOPIC LIFE / 単細胞生物の進化";
+        modeDescription.textContent = isDevelopment
+          ? "1個の受精卵が卵割し、胚葉を経て神経・筋・上皮へ分化します。"
+          : "原核細胞から始まり、細胞内共生を経て真核細胞へ移るモデルです。";
+        if (isDevelopment) buildDevelopment();
+        else buildPopulation();
       }
 
       function relativeFitness(shape) {
@@ -435,12 +611,36 @@
       }
 
       function updateEvolutionReadout() {
+        if (mode === "development") {
+          generationOutput.textContent = `発生 ${developmentStageNames[developmentStage]}`;
+          populationSizeOutput.textContent = `${shapes.length} 細胞`;
+          fitnessStatus.hidden = true;
+          fitnessSeparator.hidden = true;
+          cellStageSeparator.hidden = true;
+          if (developmentStage === 0) {
+            cellStagesOutput.textContent = "受精卵 1";
+          } else if (developmentStage <= 3) {
+            cellStagesOutput.textContent = `割球 ${shapes.length}`;
+          } else {
+            const counts = { ectoderm: 0, mesoderm: 0, endoderm: 0, neuron: 0, muscle: 0, epithelial: 0 };
+            for (const shape of shapes) counts[shape.cellType] += 1;
+            cellStagesOutput.textContent = developmentStage === 4
+              ? `外胚葉 ${counts.ectoderm} · 中胚葉 ${counts.mesoderm} · 内胚葉 ${counts.endoderm}`
+              : `神経 ${counts.neuron} · 筋 ${counts.muscle} · 上皮 ${counts.epithelial}`;
+          }
+          return;
+        }
+
         const averageFitness = shapes.length
           ? shapes.reduce((sum, shape) => sum + relativeFitness(shape), 0) / shapes.length
           : 0;
         const stageCounts = [0, 0, 0];
         for (const shape of shapes) stageCounts[shape.cellStage] += 1;
+        populationSizeOutput.textContent = `${shapes.length} 個体`;
         generationOutput.textContent = `世代 ${String(generation).padStart(4, "0")}`;
+        fitnessStatus.hidden = false;
+        fitnessSeparator.hidden = false;
+        cellStageSeparator.hidden = false;
         fitnessOutput.textContent = `${Math.round(averageFitness / 1.08 * 100)}%`;
         cellStagesOutput.textContent = `原核 ${stageCounts[0]} · 内共生 ${stageCounts[1]} · 真核 ${stageCounts[2]}`;
       }
@@ -563,13 +763,35 @@
         ctx.restore();
       }
 
+      function drawBlastomereNucleus(shape, time, halfWidth, length) {
+        const x = Math.sin(time * 0.0004 + shape.phase) * halfWidth * 0.035;
+        const y = Math.cos(time * 0.00035 + shape.phase) * length * 0.025;
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(x, y, halfWidth * 0.29, length * 0.17, 0.12, 0, Math.PI * 2);
+        const nucleus = ctx.createRadialGradient(x - halfWidth * 0.08, y - length * 0.04, 0, x, y, length * 0.2);
+        nucleus.addColorStop(0, "rgba(255, 237, 214, 0.96)");
+        nucleus.addColorStop(0.65, "rgba(107, 208, 207, 0.94)");
+        nucleus.addColorStop(1, "rgba(50, 119, 153, 0.98)");
+        ctx.fillStyle = nucleus;
+        ctx.fill();
+        ctx.lineWidth = Math.max(0.8, radius * 0.0015);
+        ctx.strokeStyle = "rgba(219, 255, 244, 0.84)";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x - halfWidth * 0.05, y - length * 0.02, Math.max(1, halfWidth * 0.075), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(64, 92, 130, 0.88)";
+        ctx.fill();
+        ctx.restore();
+      }
+
       function drawCell(shape, time) {
         const pulse = 1 + Math.sin(time * 0.002 + shape.phase) * 0.055;
         const growth = 0.55 + 0.45 * Math.min(1, Math.max(0, (time - shape.bornAt) / 900));
         const drift = Math.sin(time * 0.00028 + shape.phase) * 0.009;
         const angle = shape.angle + drift;
-        const x = Math.cos(angle) * radius * shape.distance;
-        const y = Math.sin(angle) * radius * shape.distance;
+        const x = mode === "development" ? radius * shape.positionX : Math.cos(angle) * radius * shape.distance;
+        const y = mode === "development" ? radius * shape.positionY : Math.sin(angle) * radius * shape.distance;
         const scale = pulse * growth;
         const stageScale = shape.cellStage === 2 ? 1 : shape.cellStage === 1 ? 0.84 : 0.7;
         const length = radius * shape.length * (shape.type === "elongated" ? 1.3 : 0.95) * scale * stageScale;
@@ -606,7 +828,32 @@
         ctx.strokeStyle = `hsla(${shape.hue + 24} 88% 87% / 0.68)`;
         ctx.stroke();
 
-        if (shape.cellStage === 2) {
+        if (mode === "development" && shape.cellType === "neuron") {
+          ctx.beginPath();
+          ctx.moveTo(-halfWidth * 0.16, -length * 0.34);
+          ctx.bezierCurveTo(-halfWidth * 0.38, -length * 0.52, halfWidth * 0.38, -length * 0.58, halfWidth * 0.2, -length * 0.76);
+          ctx.moveTo(halfWidth * 0.12, -length * 0.3);
+          ctx.quadraticCurveTo(halfWidth * 0.62, -length * 0.45, halfWidth * 0.48, -length * 0.64);
+          ctx.moveTo(-halfWidth * 0.1, length * 0.34);
+          ctx.quadraticCurveTo(-halfWidth * 0.28, length * 0.55, -halfWidth * 0.12, length * 0.7);
+          ctx.strokeStyle = `hsla(${shape.hue + 24} 86% 83% / 0.82)`;
+          ctx.lineWidth = Math.max(1, halfWidth * 0.08);
+          ctx.stroke();
+        } else if (mode === "development" && shape.cellType === "muscle") {
+          ctx.beginPath();
+          for (let band = -2; band <= 2; band += 1) {
+            const y = band * length * 0.11;
+            ctx.moveTo(-halfWidth * 0.72, y);
+            ctx.lineTo(halfWidth * 0.72, y);
+          }
+          ctx.strokeStyle = "rgba(255, 228, 202, 0.5)";
+          ctx.lineWidth = Math.max(0.8, radius * 0.001);
+          ctx.stroke();
+        }
+
+        if (mode === "development" && developmentStage <= 3) {
+          drawBlastomereNucleus(shape, time, halfWidth, length);
+        } else if (shape.cellStage === 2) {
           const nucleusX = -halfWidth * 0.08 + Math.sin(time * 0.0004 + shape.phase) * halfWidth * 0.025;
           const nucleusY = -length * 0.06 + Math.cos(time * 0.00035 + shape.phase) * length * 0.018;
           ctx.shadowBlur = radius * 0.006;
@@ -716,21 +963,16 @@
         ctx.shadowBlur = 0;
       }
 
-      function drawDnaCore(time) {
-        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
-        const helixHeight = coreRadius * 0.78;
-        const helixWidth = coreRadius * 0.28;
-        const phaseOffset = time * 0.0018;
-        const traceTriangle = (scale = 1) => {
-          ctx.beginPath();
-          ctx.moveTo(0, -coreRadius * scale);
-          ctx.lineTo(coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
-          ctx.lineTo(-coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
-          ctx.closePath();
-        };
+      function traceCoreTriangle(coreRadius, scale = 1) {
+        ctx.beginPath();
+        ctx.moveTo(0, -coreRadius * scale);
+        ctx.lineTo(coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
+        ctx.lineTo(-coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
+        ctx.closePath();
+      }
 
-        ctx.save();
-        traceTriangle();
+      function drawCoreShell(coreRadius) {
+        traceCoreTriangle(coreRadius);
         const core = ctx.createRadialGradient(-coreRadius * 0.25, -coreRadius * 0.3, 0, 0, 0, coreRadius);
         core.addColorStop(0, "rgba(28, 61, 83, 0.98)");
         core.addColorStop(0.72, "rgba(11, 25, 40, 0.98)");
@@ -743,11 +985,31 @@
         ctx.clip();
 
         for (let ring = 1; ring <= 3; ring += 1) {
-          traceTriangle(1 - ring * 0.2);
+          traceCoreTriangle(coreRadius, 1 - ring * 0.2);
           ctx.strokeStyle = `rgba(116, 204, 220, ${0.07 - ring * 0.012})`;
           ctx.lineWidth = Math.max(0.7, coreRadius * 0.006);
           ctx.stroke();
         }
+      }
+
+      function drawCoreOutline(coreRadius) {
+        traceCoreTriangle(coreRadius, 0.98);
+        ctx.strokeStyle = "rgba(190, 245, 239, 0.78)";
+        ctx.lineWidth = Math.max(1, coreRadius * 0.018);
+        ctx.shadowColor = "rgba(94, 232, 224, 0.9)";
+        ctx.shadowBlur = coreRadius * 0.14;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+
+      function drawDnaCore(time) {
+        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
+        const helixHeight = coreRadius * 0.78;
+        const helixWidth = coreRadius * 0.28;
+        const phaseOffset = time * 0.0018;
+
+        ctx.save();
+        drawCoreShell(coreRadius);
 
         const rungCount = 13;
         for (let index = 0; index < rungCount; index += 1) {
@@ -795,13 +1057,62 @@
         ctx.fillText("DNA", 0, coreRadius * 0.43);
         ctx.restore();
 
-        traceTriangle(0.98);
-        ctx.strokeStyle = "rgba(190, 245, 239, 0.78)";
+        drawCoreOutline(coreRadius);
+      }
+
+      function drawZygoteCore(time) {
+        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
+        const pulse = 1 + Math.sin(time * 0.0018) * 0.025;
+
+        ctx.save();
+        drawCoreShell(coreRadius);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, coreRadius * 0.36, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(99, 197, 210, 0.13)";
+        ctx.fill();
         ctx.lineWidth = Math.max(1, coreRadius * 0.018);
-        ctx.shadowColor = "rgba(94, 232, 224, 0.9)";
-        ctx.shadowBlur = coreRadius * 0.14;
+        ctx.strokeStyle = "rgba(173, 239, 232, 0.8)";
         ctx.stroke();
-        ctx.shadowBlur = 0;
+
+        ctx.beginPath();
+        ctx.arc(0, 0, coreRadius * 0.3 * pulse, 0, Math.PI * 2);
+        const cytoplasm = ctx.createRadialGradient(-coreRadius * 0.09, -coreRadius * 0.1, 0, 0, 0, coreRadius * 0.31);
+        cytoplasm.addColorStop(0, "rgba(211, 250, 224, 0.98)");
+        cytoplasm.addColorStop(0.62, "rgba(95, 202, 183, 0.98)");
+        cytoplasm.addColorStop(1, "rgba(37, 112, 132, 0.98)");
+        ctx.fillStyle = cytoplasm;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, coreRadius * 0.014);
+        ctx.strokeStyle = "rgba(226, 255, 232, 0.94)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(-coreRadius * 0.055, -coreRadius * 0.025, coreRadius * 0.105, coreRadius * 0.125, -0.2, 0, Math.PI * 2);
+        const nucleus = ctx.createRadialGradient(-coreRadius * 0.08, -coreRadius * 0.07, 0, -coreRadius * 0.055, -coreRadius * 0.025, coreRadius * 0.15);
+        nucleus.addColorStop(0, "rgba(255, 232, 210, 0.98)");
+        nucleus.addColorStop(0.62, "rgba(175, 132, 183, 0.98)");
+        nucleus.addColorStop(1, "rgba(75, 82, 143, 0.98)");
+        ctx.fillStyle = nucleus;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, coreRadius * 0.012);
+        ctx.strokeStyle = "rgba(232, 219, 255, 0.94)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(-coreRadius * 0.075, -coreRadius * 0.045, coreRadius * 0.032, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(71, 63, 125, 0.9)";
+        ctx.fill();
+
+        ctx.globalAlpha = 0.88;
+        ctx.fillStyle = "#d7f5ff";
+        ctx.font = `${Math.max(7, coreRadius * 0.095)}px "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("受精卵", 0, coreRadius * 0.425);
+        ctx.restore();
+
+        drawCoreOutline(coreRadius);
       }
 
       function drawFrame(time) {
@@ -811,14 +1122,22 @@
           const changes = Math.floor((rotation - nextPatternChangeAt) / patternChangeInterval) + 1;
           rotationTurn += changes;
           nextPatternChangeAt += changes * patternChangeInterval;
-          buildPopulation(shapes.map(shape => shape.cellStage), true);
+          if (mode === "development") updateDevelopmentalLayout();
+          else buildPopulation(shapes.map(shape => shape.cellStage), true);
         }
 
         if (nextGenerationAt === 0) {
-          nextGenerationAt = time + generationDuration;
+          nextGenerationAt = time + (mode === "development" ? developmentDuration : generationDuration);
         } else if (time >= nextGenerationAt) {
-          advanceGeneration(time);
-          nextGenerationAt = time + generationDuration;
+          if (mode === "development") {
+            advanceDevelopment(time);
+            nextGenerationAt = developmentStage >= developmentTargets.length - 1
+              ? Number.POSITIVE_INFINITY
+              : time + developmentDuration;
+          } else {
+            advanceGeneration(time);
+            nextGenerationAt = time + generationDuration;
+          }
         }
 
         ctx.clearRect(0, 0, width, height);
@@ -856,7 +1175,8 @@
           ctx.restore();
         }
 
-        drawDnaCore(time);
+        if (mode === "evolution") drawDnaCore(time);
+        else drawZygoteCore(time);
         ctx.restore();
 
         requestAnimationFrame(drawFrame);
@@ -875,10 +1195,13 @@
         seedInput.value = String(seed);
         rotationTurn = 0;
         nextPatternChangeAt = rotation + patternChangeInterval;
-        buildPopulation();
+        if (mode === "development") buildDevelopment();
+        else buildPopulation();
       }
 
       seedInput.addEventListener("change", () => applySeed(seedInput.value));
+      evolutionModeButton.addEventListener("click", () => setMode("evolution"));
+      developmentModeButton.addEventListener("click", () => setMode("development"));
       document.getElementById("random-seed").addEventListener("click", () => {
         let nextSeed = Math.floor(Math.random() * 999999) + 1;
         if (nextSeed === seed) nextSeed = nextSeed === 999999 ? 1 : nextSeed + 1;
