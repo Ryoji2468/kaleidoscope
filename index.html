@@ -350,7 +350,10 @@
   <script>
     (() => {
       const canvas = document.getElementById("kaleidoscope");
-      const ctx = canvas.getContext("2d");
+      let ctx = canvas.getContext("2d");
+      const screenCtx = ctx;
+      const sourceCanvas = document.createElement("canvas");
+      const sourceCtx = sourceCanvas.getContext("2d");
       const seedInput = document.getElementById("seed");
       const speedInput = document.getElementById("speed");
       const speedValue = document.getElementById("speed-value");
@@ -397,6 +400,9 @@
       let width = 0;
       let height = 0;
       let radius = 0;
+      let apertureRadius = 0;
+      let pixelRatio = 1;
+      let reflectionTransforms = [];
       let seed = 2026;
       const segments = 6;
       const patternChangeInterval = Math.PI * 2 / 3;
@@ -407,9 +413,9 @@
       let generation = 0;
       let developmentStage = 0;
       let developmentTransitionStart = 0;
-      let rotation = 0;
-      let rotationTurn = 0;
-      let nextPatternChangeAt = patternChangeInterval;
+      let mirrorRotation = 0;
+      let motionTime = 0;
+      let nextSimulationStepAt = patternChangeInterval;
       let previousTime = 0;
 
       function randomGenerator(value) {
@@ -423,7 +429,7 @@
       }
 
       function currentPatternSeed() {
-        return (seed + Math.imul(rotationTurn, 0x9E3779B9)) >>> 0;
+        return seed >>> 0;
       }
 
       function buildPopulation(preservedCellStages = [], preserveGeneration = false) {
@@ -431,7 +437,7 @@
         if (!preserveGeneration) generation = 0;
         shapes.length = 0;
         for (let i = 0; i < populationSize; i += 1) {
-          const angle = (0.035 + randomSource() * 0.93) * Math.PI * 2 / segments;
+          const angle = randomSource() * Math.PI * 2;
           const distance = 0.12 + randomSource() * 0.8;
           const hue = (randomSource() * 360 + currentPatternSeed() % 360) % 360;
           shapes.push({
@@ -461,8 +467,8 @@
         const slice = Math.PI * 2 / segments;
         const seedOffset = (currentPatternSeed() % 360) * Math.PI / 180;
         const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-        const embryoCenterX = Math.cos(slice / 2) * 0.45;
-        const embryoCenterY = Math.sin(slice / 2) * 0.45;
+        const embryoCenterX = 0;
+        const embryoCenterY = 0;
         for (let index = 0; index < shapes.length; index += 1) {
           const shape = shapes[index];
           const previous = {
@@ -650,10 +656,10 @@
         const totalFitness = shapes.reduce((sum, shape) => sum + reproductiveFitness(shape), 0);
         const first = selectParent(totalFitness);
         const second = selectParent(totalFitness);
-        const angleLimit = Math.PI * 2 / segments;
+        const angleLimit = Math.PI * 2;
         const hue = inheritTrait(first, second, "hue");
         const distance = mutate(inheritTrait(first, second, "distance"), 0.12, 0.15, 0.08, 0.92);
-        return {
+        const child = {
           angle: mutate(inheritTrait(first, second, "angle"), 0.12, angleLimit * 0.14, angleLimit * 0.02, angleLimit * 0.98),
           distance,
           length: mutate(inheritTrait(first, second, "length"), 0.08, 0.025, 0.035, 0.155),
@@ -667,6 +673,15 @@
           phase: (inheritTrait(first, second, "phase") + (randomSource() * 2 - 1) * 0.7 + Math.PI * 2) % (Math.PI * 2),
           bornAt: time
         };
+        child.transitionFrom = {
+          angle: first.angle,
+          distance: first.distance,
+          length: first.length * (first.type === "elongated" ? 1.3 : 0.95),
+          width: first.width * (first.type === "elongated" ? 1.05 : 1.55),
+          hue: first.hue,
+          lightness: first.lightness
+        };
+        return child;
       }
 
       function updateEvolutionReadout() {
@@ -712,13 +727,17 @@
       }
 
       function resize() {
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
         width = window.innerWidth;
         height = window.innerHeight;
-        radius = Math.hypot(width, height) * 0.52;
+        radius = Math.max(150 / Math.sqrt(3), Math.min(width, height) * 0.42 / Math.sqrt(3));
+        apertureRadius = Math.min(width, height) * 0.46;
         canvas.width = Math.round(width * pixelRatio);
         canvas.height = Math.round(height * pixelRatio);
-        ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        screenCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        sourceCanvas.width = Math.ceil(radius * 2 * pixelRatio);
+        sourceCanvas.height = sourceCanvas.width;
+        reflectionTransforms = buildReflectionTransforms();
       }
 
       function drawMitochondrion(x, y, halfWidth, halfHeight, angle, time) {
@@ -752,7 +771,7 @@
 
       function drawProkaryoteInterior(shape, time, halfWidth, length) {
         ctx.save();
-        ctx.globalAlpha = 0.82;
+        ctx.globalAlpha *= 0.82;
         ctx.beginPath();
         ctx.ellipse(0, 0, halfWidth * 0.42, length * 0.29, 0, 0, Math.PI * 2);
         ctx.fillStyle = "rgba(109, 226, 215, 0.12)";
@@ -844,18 +863,29 @@
         ctx.restore();
       }
 
-      function drawCell(shape, time) {
-        const pulse = 1 + Math.sin(time * 0.002 + shape.phase) * 0.055;
+      function drawCell(shape, time, motionTime) {
+        const pulse = 1 + Math.sin(motionTime * 0.002 + shape.phase) * 0.055;
         const growth = 0.55 + 0.45 * Math.min(1, Math.max(0, (time - shape.bornAt) / 900));
-        const drift = Math.sin(time * 0.00028 + shape.phase) * 0.009;
+        const angleDrift = Math.sin(motionTime * 0.00028 + shape.phase) * 0.045;
+        const distanceDrift = Math.sin(motionTime * 0.0002 + shape.phase * 1.7) * 0.018;
         const developmentProgress = mode === "development" && developmentTransitionStart
           ? Math.min(1, Math.max(0, (time - developmentTransitionStart) / 1100))
           : 1;
-        const easedProgress = developmentProgress * developmentProgress * (3 - 2 * developmentProgress);
+        const easedDevelopment = developmentProgress * developmentProgress * (3 - 2 * developmentProgress);
         const transitionFrom = shape.transitionFrom;
-        const interpolate = (from, to) => from + (to - from) * easedProgress;
-        const angle = mode === "development" && transitionFrom
-          ? transitionFrom.angle + ((((shape.angle - transitionFrom.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * easedProgress)
+        const generationProgress = mode === "evolution" && transitionFrom
+          ? Math.min(1, Math.max(0, (time - shape.bornAt) / 900))
+          : 1;
+        const easedGeneration = generationProgress * generationProgress * (3 - 2 * generationProgress);
+        const interpolate = (from, to, progress = easedDevelopment) => from + (to - from) * progress;
+        const interpolateAngle = (from, to, progress) =>
+          from + ((((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * progress);
+        const angle = transitionFrom
+          ? interpolateAngle(
+            transitionFrom.angle,
+            shape.angle,
+            mode === "development" ? easedDevelopment : easedGeneration
+          )
           : shape.angle;
         const positionX = mode === "development" && transitionFrom
           ? interpolate(transitionFrom.positionX, shape.positionX)
@@ -863,32 +893,44 @@
         const positionY = mode === "development" && transitionFrom
           ? interpolate(transitionFrom.positionY, shape.positionY)
           : shape.positionY;
-        const x = mode === "development" ? radius * positionX : Math.cos(angle + drift) * radius * shape.distance;
-        const y = mode === "development" ? radius * positionY : Math.sin(angle + drift) * radius * shape.distance;
+        const evolvedAngle = angle + angleDrift;
+        const nearestNormal = Math.round(evolvedAngle / (Math.PI * 2 / 3)) * (Math.PI * 2 / 3);
+        const triangleEdgeDistance = radius * 0.5 / Math.cos(evolvedAngle - nearestNormal);
+        const evolvedDistance = mode === "evolution" && transitionFrom
+          ? interpolate(transitionFrom.distance, shape.distance, easedGeneration)
+          : shape.distance;
+        const developmentDriftX = Math.sin(motionTime * 0.00023 + shape.phase) * 0.006;
+        const developmentDriftY = Math.cos(motionTime * 0.00019 + shape.phase) * 0.006;
+        const x = mode === "development"
+          ? radius * (positionX + developmentDriftX)
+          : Math.cos(evolvedAngle) * triangleEdgeDistance * (evolvedDistance + distanceDrift);
+        const y = mode === "development"
+          ? radius * (positionY + developmentDriftY)
+          : Math.sin(evolvedAngle) * triangleEdgeDistance * (evolvedDistance + distanceDrift);
         const scale = pulse * growth;
         const stageScale = shape.cellStage === 2 ? 1 : shape.cellStage === 1 ? 0.84 : 0.7;
         const radialDistance = Math.min(1, Math.hypot(x, y) / radius);
-        const perspectiveScale = 1 - radialDistance * 0.18;
         const targetLength = shape.length * (shape.type === "elongated" ? 1.3 : 0.95);
         const targetWidth = shape.width * (shape.type === "elongated" ? 1.05 : 1.55);
-        const length = radius * (mode === "development" && transitionFrom
-          ? interpolate(transitionFrom.length, targetLength)
-          : targetLength) * scale * stageScale * perspectiveScale;
-        const halfWidth = radius * (mode === "development" && transitionFrom
-          ? interpolate(transitionFrom.width, targetWidth)
-          : targetWidth) * scale * stageScale * perspectiveScale;
-        const hue = mode === "development" && transitionFrom
-          ? transitionFrom.hue + ((((shape.hue - transitionFrom.hue + 540) % 360) - 180) * easedProgress)
+        const transitionProgress = mode === "development" ? easedDevelopment : easedGeneration;
+        const length = radius * (transitionFrom
+          ? interpolate(transitionFrom.length, targetLength, transitionProgress)
+          : targetLength) * scale * stageScale;
+        const halfWidth = radius * (transitionFrom
+          ? interpolate(transitionFrom.width, targetWidth, transitionProgress)
+          : targetWidth) * scale * stageScale;
+        const hue = transitionFrom
+          ? transitionFrom.hue + ((((shape.hue - transitionFrom.hue + 540) % 360) - 180) * transitionProgress)
           : shape.hue;
-        const lightness = mode === "development" && transitionFrom
-          ? interpolate(transitionFrom.lightness, shape.lightness)
+        const lightness = transitionFrom
+          ? interpolate(transitionFrom.lightness, shape.lightness, transitionProgress)
           : shape.lightness;
-        const shimmer = Math.sin(time * 0.0012 + shape.phase) * 5;
+        const shimmer = Math.sin(motionTime * 0.0012 + shape.phase) * 5;
         const color = `hsl(${hue} 69% ${lightness + shimmer}%)`;
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(angle + Math.PI / 2);
-        ctx.globalAlpha = 0.86 + (1 - radialDistance) * 0.08;
+        ctx.globalAlpha *= 0.86 + (1 - radialDistance) * 0.08;
         ctx.shadowColor = color;
         ctx.shadowBlur = radius * 0.025;
         ctx.beginPath();
@@ -898,7 +940,7 @@
           const ripple = 1
             + Math.sin(membraneAngle * 3 + shape.phase) * 0.055
             + Math.sin(membraneAngle * 5 - shape.phase) * 0.025
-            + Math.sin(time * 0.0015 + shape.phase + membraneAngle * 2) * 0.018;
+            + Math.sin(motionTime * 0.0015 + shape.phase + membraneAngle * 2) * 0.018;
           const pointX = Math.cos(membraneAngle) * halfWidth * ripple;
           const pointY = Math.sin(membraneAngle) * length * 0.43 * ripple;
           if (index === 0) ctx.moveTo(pointX, pointY);
@@ -917,7 +959,7 @@
 
         if (mode === "development" && shape.cellType === "neuron") {
           ctx.save();
-          ctx.globalAlpha *= easedProgress;
+          ctx.globalAlpha *= easedDevelopment;
           ctx.beginPath();
           ctx.moveTo(-halfWidth * 0.16, -length * 0.34);
           ctx.bezierCurveTo(-halfWidth * 0.38, -length * 0.52, halfWidth * 0.38, -length * 0.58, halfWidth * 0.2, -length * 0.76);
@@ -931,7 +973,7 @@
           ctx.restore();
         } else if (mode === "development" && shape.cellType === "muscle") {
           ctx.save();
-          ctx.globalAlpha *= easedProgress;
+          ctx.globalAlpha *= easedDevelopment;
           ctx.beginPath();
           for (let band = -2; band <= 2; band += 1) {
             const y = band * length * 0.11;
@@ -945,10 +987,10 @@
         }
 
         if (mode === "development" && developmentStage <= 3) {
-          drawBlastomereNucleus(shape, time, halfWidth, length);
+          drawBlastomereNucleus(shape, motionTime, halfWidth, length);
         } else if (shape.cellStage === 2) {
-          const nucleusX = -halfWidth * 0.08 + Math.sin(time * 0.0004 + shape.phase) * halfWidth * 0.025;
-          const nucleusY = -length * 0.06 + Math.cos(time * 0.00035 + shape.phase) * length * 0.018;
+          const nucleusX = -halfWidth * 0.08 + Math.sin(motionTime * 0.0004 + shape.phase) * halfWidth * 0.025;
+          const nucleusY = -length * 0.06 + Math.cos(motionTime * 0.00035 + shape.phase) * length * 0.018;
           ctx.shadowBlur = radius * 0.006;
           ctx.beginPath();
           for (let fold = 0; fold < 3; fold += 1) {
@@ -997,8 +1039,8 @@
           ctx.fillStyle = "rgba(113, 57, 102, 0.86)";
           ctx.fill();
 
-          drawMitochondrion(halfWidth * 0.5, length * 0.17, halfWidth * 0.2, length * 0.065, 0.48, time);
-          drawMitochondrion(-halfWidth * 0.48, -length * 0.2, halfWidth * 0.2, length * 0.065, -0.55, time + 620);
+          drawMitochondrion(halfWidth * 0.5, length * 0.17, halfWidth * 0.2, length * 0.065, 0.48, motionTime);
+          drawMitochondrion(-halfWidth * 0.48, -length * 0.2, halfWidth * 0.2, length * 0.065, -0.55, motionTime + 620);
 
           ctx.beginPath();
           for (let fold = 0; fold < 3; fold += 1) {
@@ -1024,17 +1066,15 @@
             ctx.stroke();
           }
         } else {
-          drawProkaryoteInterior(shape, time, halfWidth, length);
-          if (shape.cellStage === 1) drawEndosymbiont(shape, time, halfWidth, length);
+          drawProkaryoteInterior(shape, motionTime, halfWidth, length);
+          if (shape.cellStage === 1) drawEndosymbiont(shape, motionTime, halfWidth, length);
         }
         ctx.restore();
       }
 
       function drawSourceScene(time) {
-        const hue = (currentPatternSeed() * 7) % 360;
-        const edgeX = Math.cos(Math.PI / segments) * radius;
-        const edgeY = Math.sin(Math.PI / segments) * radius;
-        const field = ctx.createRadialGradient(0, 0, radius * 0.015, edgeX * 0.45, edgeY * 0.45, radius);
+        const hue = (seed * 7 + Math.sin(time * 0.00008) * 6 + 360) % 360;
+        const field = ctx.createRadialGradient(0, 0, radius * 0.015, 0, 0, radius);
         field.addColorStop(0, `hsl(${hue + 24} 78% 48%)`);
         field.addColorStop(0.28, `hsl(${hue + 88} 76% 39%)`);
         field.addColorStop(0.62, `hsl(${hue + 172} 73% 33%)`);
@@ -1046,7 +1086,7 @@
           const distance = radius * (0.17 + band * 0.16);
           const drift = Math.sin(time * 0.00018 + band) * 0.025;
           ctx.beginPath();
-          ctx.arc(0, 0, distance, drift, Math.PI / segments * 2 + drift);
+          ctx.arc(0, 0, distance, drift, Math.PI * 2 + drift);
           ctx.lineWidth = radius * 0.1;
           ctx.strokeStyle = `hsla(${hue + 42 + band * 29} 92% 69% / 0.2)`;
           ctx.shadowColor = ctx.strokeStyle;
@@ -1056,211 +1096,132 @@
         ctx.shadowBlur = 0;
       }
 
-      function traceCoreTriangle(coreRadius, scale = 1) {
+      function traceSourceTriangle(triangleRadius) {
         ctx.beginPath();
-        ctx.moveTo(0, -coreRadius * scale);
-        ctx.lineTo(coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
-        ctx.lineTo(-coreRadius * Math.sqrt(3) / 2 * scale, coreRadius * scale / 2);
+        ctx.moveTo(0, -triangleRadius);
+        ctx.lineTo(Math.sqrt(3) / 2 * triangleRadius, triangleRadius / 2);
+        ctx.lineTo(-Math.sqrt(3) / 2 * triangleRadius, triangleRadius / 2);
         ctx.closePath();
       }
 
-      function drawCoreShell(coreRadius) {
-        traceCoreTriangle(coreRadius);
-        const core = ctx.createRadialGradient(-coreRadius * 0.25, -coreRadius * 0.3, 0, 0, 0, coreRadius);
-        core.addColorStop(0, "rgba(28, 61, 83, 0.98)");
-        core.addColorStop(0.72, "rgba(11, 25, 40, 0.98)");
-        core.addColorStop(1, "rgba(8, 14, 27, 0.99)");
-        ctx.fillStyle = core;
-        ctx.shadowColor = "rgba(98, 230, 226, 0.8)";
-        ctx.shadowBlur = coreRadius * 0.28;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.clip();
+      function triangleIntersectsAperture(transform) {
+        const sourceVertices = [
+          [0, -radius],
+          [Math.sqrt(3) / 2 * radius, radius / 2],
+          [-Math.sqrt(3) / 2 * radius, radius / 2]
+        ];
+        const vertices = sourceVertices.map(([x, y]) => [
+          transform.a * x + transform.c * y + transform.e,
+          transform.b * x + transform.d * y + transform.f
+        ]);
+        const edgeCrosses = vertices.map((point, index) => {
+          const next = vertices[(index + 1) % vertices.length];
+          return (next[0] - point[0]) * -point[1] - (next[1] - point[1]) * -point[0];
+        });
+        if (edgeCrosses.every(value => value >= 0) || edgeCrosses.every(value => value <= 0)) return true;
 
-        for (let ring = 1; ring <= 3; ring += 1) {
-          traceCoreTriangle(coreRadius, 1 - ring * 0.2);
-          ctx.strokeStyle = `rgba(116, 204, 220, ${0.07 - ring * 0.012})`;
-          ctx.lineWidth = Math.max(0.7, coreRadius * 0.006);
-          ctx.stroke();
+        let nearestDistanceSquared = Infinity;
+        for (let index = 0; index < vertices.length; index += 1) {
+          const start = vertices[index];
+          const end = vertices[(index + 1) % vertices.length];
+          const edgeX = end[0] - start[0];
+          const edgeY = end[1] - start[1];
+          const edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
+          const projection = Math.max(0, Math.min(1, -(start[0] * edgeX + start[1] * edgeY) / edgeLengthSquared));
+          const nearestX = start[0] + projection * edgeX;
+          const nearestY = start[1] + projection * edgeY;
+          nearestDistanceSquared = Math.min(nearestDistanceSquared, nearestX * nearestX + nearestY * nearestY);
         }
+        return nearestDistanceSquared <= apertureRadius * apertureRadius;
       }
 
-      function drawCoreOutline(coreRadius) {
-        traceCoreTriangle(coreRadius, 0.98);
-        ctx.strokeStyle = "rgba(190, 245, 239, 0.78)";
-        ctx.lineWidth = Math.max(1, coreRadius * 0.018);
-        ctx.shadowColor = "rgba(94, 232, 224, 0.9)";
-        ctx.shadowBlur = coreRadius * 0.14;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-      }
+      function buildReflectionTransforms() {
+        const vertices = [
+          [0, -radius],
+          [Math.sqrt(3) / 2 * radius, radius / 2],
+          [-Math.sqrt(3) / 2 * radius, radius / 2]
+        ];
+        const reflections = vertices.map((point, index) => {
+          const next = vertices[(index + 1) % vertices.length];
+          const edgeX = next[0] - point[0];
+          const edgeY = next[1] - point[1];
+          const edgeLength = Math.hypot(edgeX, edgeY);
+          const unitX = edgeX / edgeLength;
+          const unitY = edgeY / edgeLength;
+          const a = 2 * unitX * unitX - 1;
+          const b = 2 * unitX * unitY;
+          const d = 2 * unitY * unitY - 1;
+          return {
+            a,
+            b,
+            c: b,
+            d,
+            e: point[0] - a * point[0] - b * point[1],
+            f: point[1] - b * point[0] - d * point[1]
+          };
+        });
+        const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, depth: 0 };
+        const transforms = [identity];
+        const queue = [identity];
+        const seen = new Set(["1000,0,0,1000,0,0"]);
+        const maximumDistance = apertureRadius + radius;
+        let queueIndex = 0;
 
-      function drawDnaCore(time) {
-        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
-        const helixHeight = coreRadius * 0.78;
-        const helixWidth = coreRadius * 0.28;
-        const phaseOffset = time * 0.0018;
-
-        ctx.save();
-        drawCoreShell(coreRadius);
-
-        const rungCount = 13;
-        for (let index = 0; index < rungCount; index += 1) {
-          const progress = index / (rungCount - 1);
-          const y = (progress - 0.5) * helixHeight;
-          const angle = progress * Math.PI * 5 + phaseOffset;
-          const leftX = Math.sin(angle) * helixWidth;
-          const rightX = -leftX;
-          const depth = (Math.cos(angle) + 1) / 2;
-          ctx.globalAlpha = 0.3 + depth * 0.7;
-          ctx.beginPath();
-          ctx.moveTo(leftX, y);
-          ctx.lineTo(rightX, y);
-          ctx.strokeStyle = `hsl(${185 + index * 13} 85% 76%)`;
-          ctx.lineWidth = Math.max(1, coreRadius * (0.018 + depth * 0.012));
-          ctx.shadowColor = ctx.strokeStyle;
-          ctx.shadowBlur = coreRadius * 0.06;
-          ctx.stroke();
-        }
-
-        for (const strand of [-1, 1]) {
-          ctx.beginPath();
-          for (let index = 0; index <= 72; index += 1) {
-            const progress = index / 72;
-            const y = (progress - 0.5) * helixHeight;
-            const angle = progress * Math.PI * 5 + phaseOffset;
-            const x = strand * Math.sin(angle) * helixWidth;
-            if (index === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+        while (queueIndex < queue.length) {
+          const current = queue[queueIndex];
+          queueIndex += 1;
+          for (const reflection of reflections) {
+            const next = {
+              a: reflection.a * current.a + reflection.c * current.b,
+              b: reflection.b * current.a + reflection.d * current.b,
+              c: reflection.a * current.c + reflection.c * current.d,
+              d: reflection.b * current.c + reflection.d * current.d,
+              e: reflection.a * current.e + reflection.c * current.f + reflection.e,
+              f: reflection.b * current.e + reflection.d * current.f + reflection.f,
+              depth: current.depth + 1
+            };
+            if (Math.hypot(next.e, next.f) > maximumDistance) continue;
+            const key = [next.a, next.b, next.c, next.d, next.e / radius, next.f / radius]
+              .map(value => Math.round(value * 1000))
+              .join(",");
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (triangleIntersectsAperture(next)) transforms.push(next);
+            queue.push(next);
           }
-          ctx.globalAlpha = 0.96;
-          ctx.strokeStyle = strand < 0 ? "#75f1df" : "#ff9cbf";
-          ctx.lineWidth = Math.max(2, coreRadius * 0.043);
-          ctx.shadowColor = ctx.strokeStyle;
-          ctx.shadowBlur = coreRadius * 0.12;
-          ctx.stroke();
         }
 
-        ctx.shadowBlur = 0;
-        ctx.globalAlpha = 0.8;
-        ctx.fillStyle = "#d7f5ff";
-        ctx.font = `${Math.max(7, coreRadius * 0.105)}px "Segoe UI", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("DNA", 0, coreRadius * 0.43);
-        ctx.restore();
-
-        drawCoreOutline(coreRadius);
+        return transforms;
       }
 
-      function drawZygoteCore(time) {
-        const coreRadius = Math.min(radius * 0.17, Math.min(width, height) * 0.23);
-        const pulse = 1 + Math.sin(time * 0.0018) * 0.025;
-
-        ctx.save();
-        drawCoreShell(coreRadius);
-
-        ctx.beginPath();
-        ctx.arc(0, 0, coreRadius * 0.36, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(99, 197, 210, 0.13)";
-        ctx.fill();
-        ctx.lineWidth = Math.max(1, coreRadius * 0.018);
-        ctx.strokeStyle = "rgba(173, 239, 232, 0.8)";
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, coreRadius * 0.3 * pulse, 0, Math.PI * 2);
-        const cytoplasm = ctx.createRadialGradient(-coreRadius * 0.09, -coreRadius * 0.1, 0, 0, 0, coreRadius * 0.31);
-        cytoplasm.addColorStop(0, "rgba(211, 250, 224, 0.98)");
-        cytoplasm.addColorStop(0.62, "rgba(95, 202, 183, 0.98)");
-        cytoplasm.addColorStop(1, "rgba(37, 112, 132, 0.98)");
-        ctx.fillStyle = cytoplasm;
-        ctx.fill();
-        ctx.lineWidth = Math.max(1, coreRadius * 0.014);
-        ctx.strokeStyle = "rgba(226, 255, 232, 0.94)";
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.ellipse(-coreRadius * 0.055, -coreRadius * 0.025, coreRadius * 0.105, coreRadius * 0.125, -0.2, 0, Math.PI * 2);
-        const nucleus = ctx.createRadialGradient(-coreRadius * 0.08, -coreRadius * 0.07, 0, -coreRadius * 0.055, -coreRadius * 0.025, coreRadius * 0.15);
-        nucleus.addColorStop(0, "rgba(255, 232, 210, 0.98)");
-        nucleus.addColorStop(0.62, "rgba(175, 132, 183, 0.98)");
-        nucleus.addColorStop(1, "rgba(75, 82, 143, 0.98)");
-        ctx.fillStyle = nucleus;
-        ctx.fill();
-        ctx.lineWidth = Math.max(1, coreRadius * 0.012);
-        ctx.strokeStyle = "rgba(232, 219, 255, 0.94)";
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(-coreRadius * 0.075, -coreRadius * 0.045, coreRadius * 0.032, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(71, 63, 125, 0.9)";
-        ctx.fill();
-
-        ctx.globalAlpha = 0.88;
-        ctx.fillStyle = "#d7f5ff";
-        ctx.font = `${Math.max(7, coreRadius * 0.095)}px "Segoe UI", sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("受精卵", 0, coreRadius * 0.425);
-        ctx.restore();
-
-        drawCoreOutline(coreRadius);
-      }
-
-      function drawMirrorFrame() {
-        ctx.save();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.985, 0, Math.PI * 2);
-        ctx.lineWidth = Math.max(12, radius * 0.026);
-        ctx.strokeStyle = "rgba(1, 3, 8, 0.72)";
-        ctx.shadowColor = "rgba(0, 0, 0, 0.95)";
-        ctx.shadowBlur = Math.max(18, radius * 0.045);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.952, 0, Math.PI * 2);
-        ctx.lineWidth = Math.max(1.2, radius * 0.004);
-        ctx.strokeStyle = "rgba(175, 198, 201, 0.14)";
-        ctx.stroke();
-
-        const innerShade = ctx.createRadialGradient(0, 0, radius * 0.52, 0, 0, radius);
-        innerShade.addColorStop(0, "rgba(2, 4, 10, 0)");
-        innerShade.addColorStop(0.74, "rgba(2, 4, 10, 0.06)");
-        innerShade.addColorStop(1, "rgba(1, 2, 6, 0.58)");
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.99, 0, Math.PI * 2);
-        ctx.fillStyle = innerShade;
-        ctx.fill();
-
-        for (let index = 0; index < 3; index += 1) {
-          const angle = -Math.PI / 2 + index * Math.PI * 2 / 3;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(Math.cos(angle) * radius * 0.96, Math.sin(angle) * radius * 0.96);
-          ctx.lineWidth = Math.max(2.5, radius * 0.006);
-          ctx.strokeStyle = "rgba(1, 3, 8, 0.88)";
-          ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-          ctx.shadowBlur = Math.max(3, radius * 0.012);
-          ctx.stroke();
+      function drawSourceImage(time, currentMotionTime) {
+        const screenContext = ctx;
+        ctx = sourceCtx;
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, sourceCanvas.width, sourceCanvas.height);
+          ctx.save();
+          ctx.setTransform(pixelRatio, 0, 0, pixelRatio, sourceCanvas.width / 2, sourceCanvas.height / 2);
+          ctx.globalAlpha = 1;
+          drawSourceScene(currentMotionTime);
+          for (const shape of shapes) drawCell(shape, time, currentMotionTime);
+          ctx.restore();
+        } finally {
+          ctx = screenContext;
         }
-
-        ctx.restore();
       }
 
       function drawFrame(time) {
-        if (previousTime) rotation += (time - previousTime) * 0.000175 * speed;
+        const deltaTime = previousTime ? time - previousTime : 0;
+        mirrorRotation += deltaTime * 0.000175 * speed;
+        motionTime += deltaTime * speed;
         previousTime = time;
-        if (rotation >= nextPatternChangeAt) {
-          const changes = Math.floor((rotation - nextPatternChangeAt) / patternChangeInterval) + 1;
+        if (mirrorRotation >= nextSimulationStepAt) {
+          const changes = Math.floor((mirrorRotation - nextSimulationStepAt) / patternChangeInterval) + 1;
           for (let change = 0; change < changes; change += 1) {
-            rotationTurn += 1;
-            nextPatternChangeAt += patternChangeInterval;
+            nextSimulationStepAt += patternChangeInterval;
             if (mode === "development") {
               if (developmentStage < developmentTargets.length - 1) advanceDevelopment(time);
-              else updateDevelopmentalLayout();
             } else {
               advanceGeneration(time);
             }
@@ -1270,42 +1231,41 @@
         ctx.clearRect(0, 0, width, height);
         const centerX = width / 2;
         const centerY = height / 2;
-        const slice = Math.PI * 2 / segments;
+
+        ctx.fillStyle = "#010206";
+        ctx.fillRect(0, 0, width, height);
+        drawSourceImage(time, motionTime);
 
         ctx.save();
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, apertureRadius, 0, Math.PI * 2);
+        ctx.clip();
         ctx.translate(centerX, centerY);
-        ctx.rotate(rotation);
-        ctx.scale(1 + Math.sin(time * 0.00045) * 0.012, 1 + Math.sin(time * 0.00045) * 0.012);
+        ctx.rotate(mirrorRotation);
 
-        for (let index = 0; index < segments; index += 1) {
+        for (const transform of reflectionTransforms) {
           ctx.save();
-          ctx.rotate(index * slice + slice / 2);
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.arc(0, 0, radius, 0, slice);
-          ctx.closePath();
+          ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
+          traceSourceTriangle(radius);
           ctx.clip();
-
-          if (index % 2 === 1) {
-            ctx.rotate(slice);
-            ctx.scale(1, -1);
-          }
-          drawSourceScene(time);
-          for (const shape of shapes) drawCell(shape, time);
-
-          const depthShade = ctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
-          depthShade.addColorStop(0, "rgba(2, 4, 10, 0)");
-          depthShade.addColorStop(0.62, "rgba(2, 4, 10, 0.035)");
-          depthShade.addColorStop(1, "rgba(2, 4, 10, 0.16)");
-          ctx.fillStyle = depthShade;
-          ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+          ctx.globalAlpha = Math.pow(0.97, transform.depth);
+          ctx.drawImage(sourceCanvas, -radius, -radius, radius * 2, radius * 2);
           ctx.restore();
         }
 
-        drawMirrorFrame();
-        if (mode === "evolution") drawDnaCore(time);
-        else drawZygoteCore(time);
         ctx.restore();
+
+        const apertureFade = ctx.createRadialGradient(
+          centerX, centerY, apertureRadius * 0.68,
+          centerX, centerY, apertureRadius * 1.08
+        );
+        apertureFade.addColorStop(0, "rgba(1, 2, 6, 0)");
+        apertureFade.addColorStop(0.55, "rgba(1, 2, 6, 0.02)");
+        apertureFade.addColorStop(0.78, "rgba(1, 2, 6, 0.18)");
+        apertureFade.addColorStop(0.92, "rgba(1, 2, 6, 0.52)");
+        apertureFade.addColorStop(1, "rgba(1, 2, 6, 0.94)");
+        ctx.fillStyle = apertureFade;
+        ctx.fillRect(0, 0, width, height);
 
         requestAnimationFrame(drawFrame);
       }
@@ -1321,8 +1281,7 @@
         }
         seed = parsed;
         seedInput.value = String(seed);
-        rotationTurn = 0;
-        nextPatternChangeAt = rotation + patternChangeInterval;
+        nextSimulationStepAt = mirrorRotation + patternChangeInterval;
         if (mode === "development") buildDevelopment();
         else buildPopulation();
       }
