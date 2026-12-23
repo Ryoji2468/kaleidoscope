@@ -39,6 +39,12 @@
       pointer-events: none;
       background: radial-gradient(ellipse at center, transparent 30%, rgb(5 6 12 / 48%) 100%);
     }
+    html:fullscreen,
+    html:fullscreen body { background: #010206; }
+    html:fullscreen .vignette,
+    html:fullscreen .topbar,
+    html:fullscreen .intro,
+    html:fullscreen .controls { display: none; }
 
     .topbar {
       position: fixed;
@@ -369,6 +375,8 @@
       const modeDescription = document.getElementById("mode-description");
       const evolutionModeButton = document.getElementById("evolution-mode");
       const developmentModeButton = document.getElementById("development-mode");
+      const controlsPanel = document.querySelector(".controls");
+      const topbar = document.querySelector(".topbar");
       const shapes = [];
       const populationSize = 38;
       const developmentTargets = [1, 2, 4, 8, 16, 32, populationSize];
@@ -401,11 +409,15 @@
       let height = 0;
       let radius = 0;
       let apertureRadius = 0;
+      let apertureCenterX = 0;
+      let apertureCenterY = 0;
       let pixelRatio = 1;
       let reflectionTransforms = [];
       let seed = 2026;
       const segments = 6;
       const patternChangeInterval = Math.PI * 2 / 3;
+      const rotationRate = 0.000175;
+      const maximumFrameDelta = 100;
       let speed = 0.8;
       let environmentTarget = Number(environmentInput.value);
       let randomSource;
@@ -413,10 +425,10 @@
       let generation = 0;
       let developmentStage = 0;
       let developmentTransitionStart = 0;
+      let simulationTime = 0;
       let mirrorRotation = 0;
-      let motionTime = 0;
       let nextSimulationStepAt = patternChangeInterval;
-      let previousTime = 0;
+      let previousFrameTime = null;
 
       function randomGenerator(value) {
         let state = value >>> 0;
@@ -450,7 +462,7 @@
             type: randomSource() > 0.5 ? "elongated" : "round",
             cellStage: preservedCellStages[i] ?? 0,
             phase: randomSource() * Math.PI * 2,
-            bornAt: performance.now()
+            bornAt: simulationTime
           });
         }
         updateEvolutionReadout();
@@ -463,7 +475,7 @@
         return ["neuron", "muscle", "epithelial"][index % 3];
       }
 
-      function updateDevelopmentalLayout(time = performance.now()) {
+      function updateDevelopmentalLayout(time = simulationTime) {
         const slice = Math.PI * 2 / segments;
         const seedOffset = (currentPatternSeed() % 360) * Math.PI / 180;
         const goldenAngle = Math.PI * (3 - Math.sqrt(5));
@@ -554,7 +566,7 @@
           cellStage: 2,
           cellType: "zygote",
           phase: randomSource() * Math.PI * 2,
-          bornAt: performance.now()
+          bornAt: simulationTime
         });
         updateDevelopmentalLayout();
         updateEvolutionReadout();
@@ -580,6 +592,7 @@
       function setMode(nextMode) {
         if (mode === nextMode) return;
         mode = nextMode;
+        nextSimulationStepAt = mirrorRotation + patternChangeInterval;
         const isDevelopment = mode === "development";
         evolutionModeButton.setAttribute("aria-pressed", String(!isDevelopment));
         developmentModeButton.setAttribute("aria-pressed", String(isDevelopment));
@@ -731,7 +744,23 @@
         width = window.innerWidth;
         height = window.innerHeight;
         radius = Math.max(150 / Math.sqrt(3), Math.min(width, height) * 0.42 / Math.sqrt(3));
-        apertureRadius = Math.min(width, height) * 0.46;
+        apertureCenterX = width / 2;
+        apertureCenterY = height / 2;
+        const isFullscreen = Boolean(document.fullscreenElement);
+        apertureRadius = isFullscreen
+          ? Math.hypot(width / 2, height / 2)
+          : Math.min(width, height) * 0.46;
+        if (!isFullscreen && width <= 700) {
+          const areaTop = topbar.getBoundingClientRect().bottom + 12;
+          const areaBottom = controlsPanel.getBoundingClientRect().top - 12;
+          const availableHeight = Math.max(0, areaBottom - areaTop);
+          if (availableHeight >= 80) {
+            apertureCenterY = (areaTop + areaBottom) / 2;
+            apertureRadius = Math.min(apertureRadius, availableHeight * 0.46);
+          } else {
+            apertureRadius = Math.min(apertureRadius, Math.min(width, height) * 0.3);
+          }
+        }
         canvas.width = Math.round(width * pixelRatio);
         canvas.height = Math.round(height * pixelRatio);
         screenCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
@@ -863,18 +892,18 @@
         ctx.restore();
       }
 
-      function drawCell(shape, time, motionTime) {
-        const pulse = 1 + Math.sin(motionTime * 0.002 + shape.phase) * 0.055;
-        const growth = 0.55 + 0.45 * Math.min(1, Math.max(0, (time - shape.bornAt) / 900));
-        const angleDrift = Math.sin(motionTime * 0.00028 + shape.phase) * 0.045;
-        const distanceDrift = Math.sin(motionTime * 0.0002 + shape.phase * 1.7) * 0.018;
+      function drawCell(shape, currentSimulationTime) {
+        const pulse = 1 + Math.sin(currentSimulationTime * 0.002 + shape.phase) * 0.055;
+        const growth = 0.55 + 0.45 * Math.min(1, Math.max(0, (currentSimulationTime - shape.bornAt) / 900));
+        const angleDrift = Math.sin(currentSimulationTime * 0.00028 + shape.phase) * 0.045;
+        const distanceDrift = Math.sin(currentSimulationTime * 0.0002 + shape.phase * 1.7) * 0.018;
         const developmentProgress = mode === "development" && developmentTransitionStart
-          ? Math.min(1, Math.max(0, (time - developmentTransitionStart) / 1100))
+          ? Math.min(1, Math.max(0, (currentSimulationTime - developmentTransitionStart) / 1100))
           : 1;
         const easedDevelopment = developmentProgress * developmentProgress * (3 - 2 * developmentProgress);
         const transitionFrom = shape.transitionFrom;
         const generationProgress = mode === "evolution" && transitionFrom
-          ? Math.min(1, Math.max(0, (time - shape.bornAt) / 900))
+          ? Math.min(1, Math.max(0, (currentSimulationTime - shape.bornAt) / 900))
           : 1;
         const easedGeneration = generationProgress * generationProgress * (3 - 2 * generationProgress);
         const interpolate = (from, to, progress = easedDevelopment) => from + (to - from) * progress;
@@ -899,8 +928,8 @@
         const evolvedDistance = mode === "evolution" && transitionFrom
           ? interpolate(transitionFrom.distance, shape.distance, easedGeneration)
           : shape.distance;
-        const developmentDriftX = Math.sin(motionTime * 0.00023 + shape.phase) * 0.006;
-        const developmentDriftY = Math.cos(motionTime * 0.00019 + shape.phase) * 0.006;
+        const developmentDriftX = Math.sin(currentSimulationTime * 0.00023 + shape.phase) * 0.006;
+        const developmentDriftY = Math.cos(currentSimulationTime * 0.00019 + shape.phase) * 0.006;
         const x = mode === "development"
           ? radius * (positionX + developmentDriftX)
           : Math.cos(evolvedAngle) * triangleEdgeDistance * (evolvedDistance + distanceDrift);
@@ -925,7 +954,7 @@
         const lightness = transitionFrom
           ? interpolate(transitionFrom.lightness, shape.lightness, transitionProgress)
           : shape.lightness;
-        const shimmer = Math.sin(motionTime * 0.0012 + shape.phase) * 5;
+        const shimmer = Math.sin(currentSimulationTime * 0.0012 + shape.phase) * 5;
         const color = `hsl(${hue} 69% ${lightness + shimmer}%)`;
         ctx.save();
         ctx.translate(x, y);
@@ -940,7 +969,7 @@
           const ripple = 1
             + Math.sin(membraneAngle * 3 + shape.phase) * 0.055
             + Math.sin(membraneAngle * 5 - shape.phase) * 0.025
-            + Math.sin(motionTime * 0.0015 + shape.phase + membraneAngle * 2) * 0.018;
+            + Math.sin(currentSimulationTime * 0.0015 + shape.phase + membraneAngle * 2) * 0.018;
           const pointX = Math.cos(membraneAngle) * halfWidth * ripple;
           const pointY = Math.sin(membraneAngle) * length * 0.43 * ripple;
           if (index === 0) ctx.moveTo(pointX, pointY);
@@ -987,10 +1016,10 @@
         }
 
         if (mode === "development" && developmentStage <= 3) {
-          drawBlastomereNucleus(shape, motionTime, halfWidth, length);
+          drawBlastomereNucleus(shape, currentSimulationTime, halfWidth, length);
         } else if (shape.cellStage === 2) {
-          const nucleusX = -halfWidth * 0.08 + Math.sin(motionTime * 0.0004 + shape.phase) * halfWidth * 0.025;
-          const nucleusY = -length * 0.06 + Math.cos(motionTime * 0.00035 + shape.phase) * length * 0.018;
+          const nucleusX = -halfWidth * 0.08 + Math.sin(currentSimulationTime * 0.0004 + shape.phase) * halfWidth * 0.025;
+          const nucleusY = -length * 0.06 + Math.cos(currentSimulationTime * 0.00035 + shape.phase) * length * 0.018;
           ctx.shadowBlur = radius * 0.006;
           ctx.beginPath();
           for (let fold = 0; fold < 3; fold += 1) {
@@ -1039,8 +1068,8 @@
           ctx.fillStyle = "rgba(113, 57, 102, 0.86)";
           ctx.fill();
 
-          drawMitochondrion(halfWidth * 0.5, length * 0.17, halfWidth * 0.2, length * 0.065, 0.48, motionTime);
-          drawMitochondrion(-halfWidth * 0.48, -length * 0.2, halfWidth * 0.2, length * 0.065, -0.55, motionTime + 620);
+          drawMitochondrion(halfWidth * 0.5, length * 0.17, halfWidth * 0.2, length * 0.065, 0.48, currentSimulationTime);
+          drawMitochondrion(-halfWidth * 0.48, -length * 0.2, halfWidth * 0.2, length * 0.065, -0.55, currentSimulationTime + 620);
 
           ctx.beginPath();
           for (let fold = 0; fold < 3; fold += 1) {
@@ -1066,14 +1095,14 @@
             ctx.stroke();
           }
         } else {
-          drawProkaryoteInterior(shape, motionTime, halfWidth, length);
-          if (shape.cellStage === 1) drawEndosymbiont(shape, motionTime, halfWidth, length);
+          drawProkaryoteInterior(shape, currentSimulationTime, halfWidth, length);
+          if (shape.cellStage === 1) drawEndosymbiont(shape, currentSimulationTime, halfWidth, length);
         }
         ctx.restore();
       }
 
-      function drawSourceScene(time) {
-        const hue = (seed * 7 + Math.sin(time * 0.00008) * 6 + 360) % 360;
+      function drawSourceScene(currentSimulationTime) {
+        const hue = (seed * 7 + Math.sin(currentSimulationTime * 0.00008) * 6 + 360) % 360;
         const field = ctx.createRadialGradient(0, 0, radius * 0.015, 0, 0, radius);
         field.addColorStop(0, `hsl(${hue + 24} 78% 48%)`);
         field.addColorStop(0.28, `hsl(${hue + 88} 76% 39%)`);
@@ -1084,7 +1113,7 @@
 
         for (let band = 0; band < 5; band += 1) {
           const distance = radius * (0.17 + band * 0.16);
-          const drift = Math.sin(time * 0.00018 + band) * 0.025;
+          const drift = Math.sin(currentSimulationTime * 0.00018 + band) * 0.025;
           ctx.beginPath();
           ctx.arc(0, 0, distance, drift, Math.PI * 2 + drift);
           ctx.lineWidth = radius * 0.1;
@@ -1194,7 +1223,7 @@
         return transforms;
       }
 
-      function drawSourceImage(time, currentMotionTime) {
+      function drawSourceImage(currentSimulationTime) {
         const screenContext = ctx;
         ctx = sourceCtx;
         try {
@@ -1203,8 +1232,8 @@
           ctx.save();
           ctx.setTransform(pixelRatio, 0, 0, pixelRatio, sourceCanvas.width / 2, sourceCanvas.height / 2);
           ctx.globalAlpha = 1;
-          drawSourceScene(currentMotionTime);
-          for (const shape of shapes) drawCell(shape, time, currentMotionTime);
+          drawSourceScene(currentSimulationTime);
+          for (const shape of shapes) drawCell(shape, currentSimulationTime);
           ctx.restore();
         } finally {
           ctx = screenContext;
@@ -1212,34 +1241,35 @@
       }
 
       function drawFrame(time) {
-        const deltaTime = previousTime ? time - previousTime : 0;
-        mirrorRotation += deltaTime * 0.000175 * speed;
-        motionTime += deltaTime * speed;
-        previousTime = time;
-        if (mirrorRotation >= nextSimulationStepAt) {
-          const changes = Math.floor((mirrorRotation - nextSimulationStepAt) / patternChangeInterval) + 1;
-          for (let change = 0; change < changes; change += 1) {
-            nextSimulationStepAt += patternChangeInterval;
-            if (mode === "development") {
-              if (developmentStage < developmentTargets.length - 1) advanceDevelopment(time);
-            } else {
-              advanceGeneration(time);
-            }
+        const isFullscreen = Boolean(document.fullscreenElement);
+        const elapsed = previousFrameTime === null ? 0 : Math.max(0, time - previousFrameTime);
+        previousFrameTime = time;
+        simulationTime += Math.min(elapsed, maximumFrameDelta) * speed;
+        mirrorRotation = simulationTime * rotationRate;
+        while (mirrorRotation >= nextSimulationStepAt) {
+          const stepTime = nextSimulationStepAt / rotationRate;
+          nextSimulationStepAt += patternChangeInterval;
+          if (mode === "development") {
+            if (developmentStage < developmentTargets.length - 1) advanceDevelopment(stepTime);
+          } else {
+            advanceGeneration(stepTime);
           }
         }
 
         ctx.clearRect(0, 0, width, height);
-        const centerX = width / 2;
-        const centerY = height / 2;
+        const centerX = apertureCenterX;
+        const centerY = apertureCenterY;
 
         ctx.fillStyle = "#010206";
         ctx.fillRect(0, 0, width, height);
-        drawSourceImage(time, motionTime);
+        drawSourceImage(simulationTime);
 
         ctx.save();
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, apertureRadius, 0, Math.PI * 2);
-        ctx.clip();
+        if (!isFullscreen) {
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, apertureRadius, 0, Math.PI * 2);
+          ctx.clip();
+        }
         ctx.translate(centerX, centerY);
         ctx.rotate(mirrorRotation);
 
@@ -1255,17 +1285,19 @@
 
         ctx.restore();
 
-        const apertureFade = ctx.createRadialGradient(
-          centerX, centerY, apertureRadius * 0.68,
-          centerX, centerY, apertureRadius * 1.08
-        );
-        apertureFade.addColorStop(0, "rgba(1, 2, 6, 0)");
-        apertureFade.addColorStop(0.55, "rgba(1, 2, 6, 0.02)");
-        apertureFade.addColorStop(0.78, "rgba(1, 2, 6, 0.18)");
-        apertureFade.addColorStop(0.92, "rgba(1, 2, 6, 0.52)");
-        apertureFade.addColorStop(1, "rgba(1, 2, 6, 0.94)");
-        ctx.fillStyle = apertureFade;
-        ctx.fillRect(0, 0, width, height);
+        if (!isFullscreen) {
+          const apertureFade = ctx.createRadialGradient(
+            centerX, centerY, apertureRadius * 0.68,
+            centerX, centerY, apertureRadius * 1.08
+          );
+          apertureFade.addColorStop(0, "rgba(1, 2, 6, 0)");
+          apertureFade.addColorStop(0.55, "rgba(1, 2, 6, 0.02)");
+          apertureFade.addColorStop(0.78, "rgba(1, 2, 6, 0.18)");
+          apertureFade.addColorStop(0.92, "rgba(1, 2, 6, 0.52)");
+          apertureFade.addColorStop(1, "rgba(1, 2, 6, 0.94)");
+          ctx.fillStyle = apertureFade;
+          ctx.fillRect(0, 0, width, height);
+        }
 
         requestAnimationFrame(drawFrame);
       }
@@ -1281,7 +1313,11 @@
         }
         seed = parsed;
         seedInput.value = String(seed);
-        nextSimulationStepAt = mirrorRotation + patternChangeInterval;
+        simulationTime = 0;
+        mirrorRotation = 0;
+        nextSimulationStepAt = patternChangeInterval;
+        previousFrameTime = null;
+        developmentTransitionStart = 0;
         if (mode === "development") buildDevelopment();
         else buildPopulation();
       }
@@ -1310,7 +1346,13 @@
           await document.exitFullscreen();
         }
       });
+      document.addEventListener("keydown", async event => {
+        if (event.key === "Escape" && document.fullscreenElement) {
+          await document.exitFullscreen();
+        }
+      });
       window.addEventListener("resize", resize);
+      document.addEventListener("fullscreenchange", resize);
 
       resize();
       buildPopulation();
